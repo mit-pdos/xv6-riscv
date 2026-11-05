@@ -51,7 +51,7 @@ collect(int start, int children)
     elapsed = 1;
   printf("average turnaround %ld\n", turnaround / children);
   printf("average response %ld\n", response / children);
-  printf("throughput %d processes per tick\n", children / elapsed);
+  printf("throughput %d processes per 100 ticks\n", children  * 100 / elapsed);
 }
 
 static void
