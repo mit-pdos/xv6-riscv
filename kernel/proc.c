@@ -4,6 +4,7 @@
 #include "riscv.h"
 #include "spinlock.h"
 #include "proc.h"
+#include "procstats.h"
 #include "defs.h"
 
 struct cpu cpus[NCPU];
@@ -17,6 +18,38 @@ struct spinlock pid_lock;
 
 extern void forkret(void);
 static void freeproc(struct proc *p);
+
+static void
+setstate(struct proc *p, enum procstate state)
+{
+  uint64 now = r_time();
+  uint64 elapsed = now - p->last_transition;
+
+  if (p->state == RUNNING)
+    p->stats.running_time += elapsed;
+  else if (p->state == RUNNABLE)
+    p->stats.waiting_time += elapsed;
+  else if (p->state == SLEEPING)
+    p->stats.sleeping_time += elapsed;
+
+  if (state == RUNNABLE && p->stats.arrival_time == 0)
+    p->stats.arrival_time = now;
+  if (state == RUNNING) {
+    p->stats.dispatches++;
+    if (!p->has_started) {
+      p->stats.first_run_time = now;
+      p->has_started = 1;
+    }
+  }
+  if (state == ZOMBIE) {
+    p->stats.termination_time = now;
+    p->stats.turnaround_time = now - p->stats.arrival_time;
+    p->stats.response_time = p->stats.first_run_time - p->stats.arrival_time;
+  }
+
+  p->last_transition = now;
+  p->state = state;
+}
 
 extern char trampoline[]; // trampoline.S
 
@@ -124,6 +157,9 @@ allocproc(void)
 found:
   p->pid = allocpid();
   p->state = USED;
+  memset(&p->stats, 0, sizeof(p->stats));
+  p->last_transition = r_time();
+  p->has_started = 0;
 
   // Allocate a trapframe page.
   if ((p->trapframe = (struct trapframe *)kalloc()) == 0) {
@@ -167,6 +203,9 @@ freeproc(struct proc *p)
   p->chan = 0;
   p->killed = 0;
   p->xstate = 0;
+  memset(&p->stats, 0, sizeof(p->stats));
+  p->last_transition = 0;
+  p->has_started = 0;
   p->state = UNUSED;
 }
 
@@ -225,7 +264,7 @@ userinit(void)
 
   p->cwd = namei("/");
 
-  p->state = RUNNABLE;
+  setstate(p, RUNNABLE);
 
   release(&p->lock);
 }
@@ -298,7 +337,7 @@ kfork(void)
   release(&wait_lock);
 
   acquire(&np->lock);
-  np->state = RUNNABLE;
+  setstate(np, RUNNABLE);
   release(&np->lock);
 
   return pid;
@@ -355,7 +394,7 @@ kexit(int status)
   acquire(&p->lock);
 
   p->xstate = status;
-  p->state = ZOMBIE;
+  setstate(p, ZOMBIE);
 
   release(&wait_lock);
 
@@ -418,6 +457,52 @@ kwait(uint64 addr)
   }
 }
 
+int
+kwaitstats(uint64 addr)
+{
+  struct proc *pp;
+  int havekids, pid;
+  struct proc *p = myproc();
+
+  acquire(&wait_lock);
+
+  for (;;) {
+    havekids = 0;
+    for (pp = proc; pp < &proc[NPROC]; pp++) {
+      if (pp->parent == p) {
+        acquire(&pp->lock);
+
+        havekids = 1;
+        if (pp->state == ZOMBIE) {
+          pid = pp->pid;
+          if (copyout(p->pagetable, p->sz, addr, (char *)&pp->stats,
+                      sizeof(pp->stats)) < 0) {
+            release(&pp->lock);
+            release(&wait_lock);
+            return -1;
+          }
+          pp->parent = 0;
+          freeproc(pp);
+          release(&pp->lock);
+          release(&wait_lock);
+          return pid;
+        }
+        release(&pp->lock);
+      }
+    }
+
+    if (!havekids || killed(p)) {
+      release(&wait_lock);
+      return -1;
+    }
+
+    sleep_prepare(p);
+    release(&wait_lock);
+    sleep();
+    acquire(&wait_lock);
+  }
+}
+
 // Per-CPU process scheduler.
 // Each CPU calls scheduler() after setting itself up.
 // Scheduler never returns.  It loops, doing:
@@ -448,7 +533,7 @@ scheduler(void)
         // Switch to chosen process.  It is the process's job
         // to release its lock and then reacquire it
         // before jumping back to us.
-        p->state = RUNNING;
+        setstate(p, RUNNING);
         c->proc = p;
         swtch(&c->context, &p->context);
 
@@ -502,7 +587,7 @@ yield(void)
 {
   struct proc *p = myproc();
   acquire(&p->lock);
-  p->state = RUNNABLE;
+  setstate(p, RUNNABLE);
   sched();
   release(&p->lock);
 }
@@ -565,7 +650,7 @@ sleep(void)
 
   acquire(&p->lock);
   if (p->chan != 0) {
-    p->state = SLEEPING;
+    setstate(p, SLEEPING);
     sched();
   }
   release(&p->lock);
@@ -587,7 +672,7 @@ wakeup(void *chan)
       // If this waiting process has gotten so far as to actually
       // go to sleep, also set it back to RUNNING.
       if (p->state == SLEEPING) {
-        p->state = RUNNABLE;
+        setstate(p, RUNNABLE);
       }
     }
     release(&p->lock);
@@ -611,7 +696,7 @@ kkill(int pid)
       p->killed = 1;
       if (p->state == SLEEPING) {
         // Wake process from sleep().
-        p->state = RUNNABLE;
+        setstate(p, RUNNABLE);
       }
       release(&p->lock);
       return 0;
