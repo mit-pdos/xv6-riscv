@@ -4,7 +4,6 @@
 #include "riscv.h"
 #include "spinlock.h"
 #include "proc.h"
-#include "procstats.h"
 #include "defs.h"
 
 struct cpu cpus[NCPU];
