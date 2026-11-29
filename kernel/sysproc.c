@@ -6,6 +6,11 @@
 #include "spinlock.h"
 #include "proc.h"
 #include "vm.h"
+#include "pinfo.h"
+#include "stdio.h"
+
+extern struct proc proc[NPROC];
+extern struct spinlock wait_lock;
 
 uint64
 sys_exit(void)
@@ -109,4 +114,51 @@ sys_uptime(void)
   xticks = ticks;
   release(&tickslock);
   return xticks;
+}
+
+uint64
+sys_getprocs(void)
+{
+  uint64 buf;
+  int max;
+  struct pinfo *ktmp;
+  int count=0;
+  struct proc *p;
+
+  argaddr(0,&buf);
+  argint(1,&max);
+
+  ktmp=(struct pinfo*)kalloc();
+  if(ktmp==0)
+    return -1;
+
+  for(p=proc;p<&proc[NPROC] && count<max; p++){
+    acquire(&p->lock);
+    if(p->state != UNUSED){
+      ktmp[count].pid= p->pid;
+      ktmp[count].state= p->state;
+      ktmp[count].sz=p->sz;
+      safestrcpy(ktmp[count].name, p->name, sizeof(p->name));
+
+      acquire(&wait_lock);
+      if(p->parent){
+        ktmp[count].ppid=p->parent->pid;
+      }
+      else
+        ktmp[count].ppid=0;
+      release(&wait_lock);
+
+      count++;
+    }
+    release(&p->lock);
+}
+  if(count>0){
+    int result=copyout(myproc()->pagetable,myproc()->sz,buf, (char*)ktmp, count*sizeof(struct pinfo));
+    if(result<0){
+      kfree((char*)ktmp);
+      return -1;
+    }
+  }
+  kfree((char*)ktmp);
+  return count;
 }
