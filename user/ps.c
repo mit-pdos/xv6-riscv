@@ -33,7 +33,7 @@ int main(int argc,char *argv[]){
     int temp_pid = procs[i].pid;
     if(temp_pid == 0) pid_len = 1;
     while(temp_pid > 0) { pid_len++; temp_pid /= 10; }
-    
+
     int ppid_len = 0;
     int temp_ppid = procs[i].ppid;
     if(temp_ppid == 0) ppid_len = 1;
