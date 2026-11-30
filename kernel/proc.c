@@ -26,6 +26,26 @@ extern char trampoline[]; // trampoline.S
 // must be acquired before any p->lock.
 struct spinlock wait_lock;
 
+#define NICE_MIN (-20)
+#define NICE_MAX 19
+#define NICE_DEFAULT 0
+
+static const int nice_weights[40] = {
+    88761, 71755, 56483, 46273, 36291,
+    29154, 23254, 18705, 14949, 11916,
+    9548, 7620, 6100, 4904, 3906,
+    3121, 2501, 1991, 1586, 1277,
+    1024, 820, 655, 526, 423,
+    335, 272, 215, 172, 137,
+    110, 87, 70, 56, 45,
+    36, 29, 23, 18, 15
+};
+
+int nice_to_weight(int nice){
+  if(nice<NICE_MIN || nice>NICE_MAX)
+    return -1;
+  return nice_weights[nice-NICE_MIN];
+}
 // Allocate a page for each process's kernel stack.
 // Map it high in memory, followed by an invalid
 // guard page.
@@ -125,6 +145,11 @@ found:
   p->pid = allocpid();
   p->state = USED;
 
+  // Initialize CFS fields
+  p->nice = 0;
+  p->weight = 1024;
+  p->vruntime = 0;
+
   // Allocate a trapframe page.
   if ((p->trapframe = (struct trapframe *)kalloc()) == 0) {
     freeproc(p);
@@ -167,6 +192,11 @@ freeproc(struct proc *p)
   p->chan = 0;
   p->killed = 0;
   p->xstate = 0;
+
+  p->nice = 0;
+  p->weight = 1024;
+  p->vruntime = 0;
+
   p->state = UNUSED;
 }
 
@@ -613,6 +643,31 @@ kkill(int pid)
         // Wake process from sleep().
         p->state = RUNNABLE;
       }
+      release(&p->lock);
+      return 0;
+    }
+    release(&p->lock);
+  }
+  return -1;
+}
+
+int
+ksetnice(int pid, int nice)
+{
+  struct proc *p;
+  int weight;
+
+  weight = nice_to_weight(nice);
+
+  if(weight < 0)
+    return -1;
+
+  for(p = proc; p < &proc[NPROC]; p++) {
+    acquire(&p->lock);
+
+    if(p->state != UNUSED && p->pid == pid) {
+      p->nice = nice;
+      p->weight = weight;
       release(&p->lock);
       return 0;
     }
