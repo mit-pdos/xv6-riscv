@@ -7,7 +7,6 @@
 #include "proc.h"
 #include "vm.h"
 #include "pinfo.h"
-#include "stdio.h"
 
 extern struct proc proc[NPROC];
 extern struct spinlock wait_lock;
@@ -128,29 +127,33 @@ sys_getprocs(void)
   argaddr(0,&buf);
   argint(1,&max);
 
+  if(max < 0)
+    return -1;
+
   ktmp=(struct pinfo*)kalloc();
   if(ktmp==0)
     return -1;
 
   for(p=proc;p<&proc[NPROC] && count<max; p++){
+    acquire(&wait_lock);
     acquire(&p->lock);
+
     if(p->state != UNUSED){
       ktmp[count].pid= p->pid;
       ktmp[count].state= p->state;
       ktmp[count].sz=p->sz;
       safestrcpy(ktmp[count].name, p->name, sizeof(p->name));
 
-      acquire(&wait_lock);
       if(p->parent){
         ktmp[count].ppid=p->parent->pid;
       }
       else
         ktmp[count].ppid=0;
-      release(&wait_lock);
 
       count++;
     }
     release(&p->lock);
+    release(&wait_lock);
 }
   if(count>0){
     int result=copyout(myproc()->pagetable,myproc()->sz,buf, (char*)ktmp, count*sizeof(struct pinfo));
