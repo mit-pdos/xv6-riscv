@@ -89,6 +89,20 @@ ifneq ($(shell $(CC) -dumpspecs 2>/dev/null | grep -e '[^f]nopie'),)
 CFLAGS += -fno-pie -nopie
 endif
 
+ifndef SCHEDULER
+SCHEDULER := RR
+endif
+
+ifeq ($(SCHEDULER),RR)
+CFLAGS += -DSCHEDULER_RR
+else ifeq ($(SCHEDULER),MLFQ)
+CFLAGS += -DSCHEDULER_MLFQ
+else ifeq ($(SCHEDULER),CFS)
+CFLAGS += -DSCHEDULER_CFS
+else
+$(error Invalid SCHEDULER: $(SCHEDULER))
+endif
+
 LDFLAGS = -z max-page-size=4096
 
 $K/kernel: $(OBJS) $K/kernel.ld
@@ -151,6 +165,12 @@ UPROGS=\
 	$U/_forphan\
 	$U/_dorphan\
 	$U/_sync\
+	$U/_ps\
+	$U/_pstest\
+	$U/_cfstest\
+	$U/_cfsplacetest\
+	$U/_cfstest4\
+	$U/_nicetest\
 
 fs.img: mkfs/mkfs README $(UPROGS)
 	mkfs/mkfs fs.img README $(UPROGS)

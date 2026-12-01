@@ -81,10 +81,14 @@ usertrap(void)
   if (killed(p))
     kexit(-1);
 
-  // give up the CPU if this is a timer interrupt.
-  if (which_dev == 2)
+  if (which_dev == 2) {
+  #ifdef SCHEDULER_CFS
+  if (cfs_tick())
     yield();
-
+  #else
+  yield();
+  #endif
+}
   prepare_return();
 
   // the user page table to switch to, for trampoline.S
@@ -153,10 +157,14 @@ kerneltrap()
     panic("kerneltrap");
   }
 
-  // give up the CPU if this is a timer interrupt.
-  if (which_dev == 2 && myproc() != 0)
+  if (which_dev == 2 && myproc() != 0) {
+  #ifdef SCHEDULER_CFS
+  if (cfs_tick())
     yield();
-
+  #else
+  yield();
+  #endif
+}
   // the yield() may have caused some traps to occur,
   // so restore trap registers for use by kernelvec.S's sepc instruction.
   w_sepc(sepc);
