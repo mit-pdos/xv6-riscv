@@ -21,6 +21,7 @@ int mkdir(const char *);
 int chdir(const char *);
 int dup(int);
 int getpid(void);
+uint64 sleepstats(int);
 char *sys_sbrk(int, int);
 int pause(int);
 int uptime(void);
