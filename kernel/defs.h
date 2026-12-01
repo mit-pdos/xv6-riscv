@@ -93,6 +93,9 @@ struct cpu*     mycpu(void);
 struct proc*    myproc();
 void            procinit(void);
 void            scheduler(void) __attribute__((noreturn));
+#ifdef SCHEDULER_CFS
+int cfs_tick(void);
+#endif
 void            sched(void);
 void            sleep_prepare(void*);
 void            sleep(void);

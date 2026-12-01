@@ -92,6 +92,8 @@ struct proc {
   int nice;
   int weight;
   uint64 vruntime;
+  uint64 slice;
+  uint64 slice_used;
   // wait_lock must be held when using this:
   struct proc *parent; // Parent process
 

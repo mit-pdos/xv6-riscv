@@ -17,7 +17,9 @@ struct spinlock pid_lock;
 
 extern void forkret(void);
 static void freeproc(struct proc *p);
-
+#ifdef SCHEDULER_CFS
+static void cfs_place_entity(struct proc *p);
+#endif
 extern char trampoline[]; // trampoline.S
 
 // helps ensure that wakeups of wait()ing
@@ -26,10 +28,17 @@ extern char trampoline[]; // trampoline.S
 // must be acquired before any p->lock.
 struct spinlock wait_lock;
 
+#ifdef SCHEDULER_CFS
+static uint64 min_vruntime = 0;
+static struct spinlock cfs_min_lock;
+#endif
+
 #define NICE_MIN (-20)
 #define NICE_MAX 19
 #define NICE_DEFAULT 0
-
+#define VRUNTIME_SCALE 1000
+#define SCHED_LATENCY 12
+#define MIN_GRAN 2
 static const int nice_weights[40] = {
     88761, 71755, 56483, 46273, 36291,
     29154, 23254, 18705, 14949, 11916,
@@ -71,6 +80,9 @@ procinit(void)
 
   initlock(&pid_lock, "nextpid");
   initlock(&wait_lock, "wait_lock");
+  #ifdef SCHEDULER_CFS
+  initlock(&cfs_min_lock, "cfs_min");
+  #endif
   for (p = proc; p < &proc[NPROC]; p++) {
     initlock(&p->lock, "proc");
     p->state = UNUSED;
@@ -146,10 +158,14 @@ found:
   p->state = USED;
 
   // Initialize CFS fields
+
+  #ifdef SCHEDULER_CFS
   p->nice = 0;
   p->weight = 1024;
   p->vruntime = 0;
-
+  p->slice = 0;
+  p->slice_used = 0;
+  #endif
   // Allocate a trapframe page.
   if ((p->trapframe = (struct trapframe *)kalloc()) == 0) {
     freeproc(p);
@@ -193,10 +209,11 @@ freeproc(struct proc *p)
   p->killed = 0;
   p->xstate = 0;
 
+  #ifdef SCHEDULER_CFS
   p->nice = 0;
   p->weight = 1024;
   p->vruntime = 0;
-
+  #endif
   p->state = UNUSED;
 }
 
@@ -254,7 +271,9 @@ userinit(void)
   initproc = p;
 
   p->cwd = namei("/");
-
+  #ifdef SCHEDULER_CFS
+  cfs_place_entity(p);
+  #endif
   p->state = RUNNABLE;
 
   release(&p->lock);
@@ -328,6 +347,9 @@ kfork(void)
   release(&wait_lock);
 
   acquire(&np->lock);
+  #ifdef SCHEDULER_CFS
+  cfs_place_entity(np);
+  #endif
   np->state = RUNNABLE;
   release(&np->lock);
 
@@ -455,6 +477,148 @@ kwait(uint64 addr)
 //  - swtch to start running that process.
 //  - eventually that process transfers control
 //    via swtch back to the scheduler.
+#ifdef SCHEDULER_CFS
+static struct proc *cfs_pick_next(void)
+{
+  struct proc *p;
+  struct proc *best = 0;
+
+  for(p = proc; p < &proc[NPROC]; p++) {
+    acquire(&p->lock);
+
+    if (p->state == RUNNABLE) {
+      if (best == 0 ||
+          p->vruntime < best->vruntime ||
+          (p->vruntime == best->vruntime && p->pid < best->pid)) {
+
+        if(best != 0)
+          release(&best->lock);
+
+        best = p;
+        continue;
+      }
+    }
+
+    release(&p->lock);
+  }
+
+  // Return with best->lock held, or NULL if no process is runnable.
+  return best;
+}
+#endif
+
+#ifdef SCHEDULER_CFS
+static uint64
+cfs_total_weight(void)
+{
+  struct proc *p;
+  uint64 total = 0;
+
+  for (p = proc; p < &proc[NPROC]; p++) {
+    acquire(&p->lock);
+
+    if (p->state == RUNNABLE || p->state == RUNNING)
+      total += p->weight;
+
+    release(&p->lock);
+  }
+
+  return total;
+}
+#endif
+
+#ifdef SCHEDULER_CFS
+static void
+cfs_update_min_vruntime(void)
+{
+  struct proc *p;
+  uint64 current_min = ~0ULL;
+  int found = 0;
+
+  for (p = proc; p < &proc[NPROC]; p++) {
+    acquire(&p->lock);
+
+    if (p->state == RUNNABLE || p->state == RUNNING) {
+      if (!found || p->vruntime < current_min) {
+        current_min = p->vruntime;
+        found = 1;
+      }
+    }
+
+    release(&p->lock);
+  }
+
+  if (found) {
+    acquire(&cfs_min_lock);
+
+    if (current_min > min_vruntime)
+      min_vruntime = current_min;
+
+    release(&cfs_min_lock);
+  }
+}
+#endif
+
+#ifdef SCHEDULER_CFS
+int
+cfs_tick(void)
+{
+  struct proc *p = myproc();
+  uint64 total_weight;
+  uint64 slice;
+  int should_yield = 0;
+
+  if (p == 0)
+    return 0;
+
+  total_weight = cfs_total_weight();
+
+  if (total_weight == 0)
+    return 0;
+
+  acquire(&p->lock);
+
+  if (p->state == RUNNING) {
+    if (p->slice == 0) {
+      slice = (SCHED_LATENCY * p->weight) / total_weight;
+
+      if (slice < MIN_GRAN)
+        slice = MIN_GRAN;
+
+      p->slice = slice;
+      p->slice_used = 0;
+    }
+
+    p->vruntime += (1024ULL * VRUNTIME_SCALE) / p->weight;
+    p->slice_used++;
+
+    if (p->slice_used >= p->slice) {
+      p->slice = 0;
+      p->slice_used = 0;
+      should_yield = 1;
+    }
+  }
+  release(&p->lock);
+  cfs_update_min_vruntime();
+  return should_yield;
+}
+#endif
+
+#ifdef SCHEDULER_CFS
+static void
+cfs_place_entity(struct proc *p)
+{
+  uint64 min;
+
+  acquire(&cfs_min_lock);
+  min = min_vruntime;
+  release(&cfs_min_lock);
+
+  if (p->vruntime < min)
+    p->vruntime = min;
+}
+#endif
+
 void
 scheduler(void)
 {
@@ -462,40 +626,60 @@ scheduler(void)
   struct cpu *c = mycpu();
 
   c->proc = 0;
-  for (;;) {
-    // The most recent process to run may have had interrupts
-    // turned off; enable them to avoid a deadlock if all
-    // processes are waiting. Then turn them back off
-    // to avoid a possible race between an interrupt
-    // and wfi.
+
+  for(;;) {
+    // Avoid deadlock by ensuring that interrupts are enabled.
     intr_on();
     intr_off();
+#ifdef SCHEDULER_CFS
+
+    p = cfs_pick_next();
+
+    if(p != 0){
+      // p->lock is already held by cfs_pick_next()
+      p->state = RUNNING;
+      c->proc = p;
+
+      swtch(&c->context, &p->context);
+      mycpu()->intena = 0;
+      // Process is done running for now.
+      // It should have changed its state before coming back
+      c->proc = 0;
+
+      release(&p->lock);
+      cfs_update_min_vruntime();
+
+    } else {
+      asm volatile("wfi");
+    }
+
+#else
 
     int found = 0;
-    for (p = proc; p < &proc[NPROC]; p++) {
+
+    for(p = proc; p < &proc[NPROC]; p++) {
       acquire(&p->lock);
-      if (p->state == RUNNABLE) {
-        // Switch to chosen process.  It is the process's job
-        // to release its lock and then reacquire it
-        // before jumping back to us.
+
+      if(p->state == RUNNABLE) {
         p->state = RUNNING;
         c->proc = p;
+
         swtch(&c->context, &p->context);
-
-        // Don't re-enable interrupts on release.
         mycpu()->intena = 0;
-
         // Process is done running for now.
-        // It should have changed its p->state before coming back.
+        // It should have changed its state before coming back.
         c->proc = 0;
         found = 1;
       }
+
       release(&p->lock);
     }
-    if (found == 0) {
-      // nothing to run; stop running on this core until an interrupt.
+
+    if(found == 0) {
       asm volatile("wfi");
     }
+
+#endif
   }
 }
 
@@ -617,6 +801,9 @@ wakeup(void *chan)
       // If this waiting process has gotten so far as to actually
       // go to sleep, also set it back to RUNNING.
       if (p->state == SLEEPING) {
+        #ifdef SCHEDULER_CFS
+        cfs_place_entity(p);
+        #endif
         p->state = RUNNABLE;
       }
     }
@@ -641,6 +828,9 @@ kkill(int pid)
       p->killed = 1;
       if (p->state == SLEEPING) {
         // Wake process from sleep().
+        #ifdef SCHEDULER_CFS
+        cfs_place_entity(p);
+        #endif
         p->state = RUNNABLE;
       }
       release(&p->lock);
@@ -753,6 +943,9 @@ procdump(void)
     else
       state = "???";
     printk("%d %s %s", p->pid, state, p->name);
+    #ifdef SCHEDULER_CFS
+    printk(" nice=%d vruntime=0x%lx", p->nice, p->vruntime);
+    #endif
     printk("\n");
   }
 }
