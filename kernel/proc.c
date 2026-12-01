@@ -5,6 +5,7 @@
 #include "spinlock.h"
 #include "proc.h"
 #include "defs.h"
+#include "pinfo.h"
 
 struct cpu cpus[NCPU];
 
@@ -700,4 +701,39 @@ procdump(void)
     printk("%d %s %s", p->pid, state, p->name);
     printk("\n");
   }
+}
+
+int
+kgetprocs(uint64 buf, int max)
+{
+  struct proc *p;
+  struct proc *me = myproc();
+  struct pinfo info;
+  int n = 0;
+
+  for (p = proc; p < &proc[NPROC] && n < max; p++) {
+    // lock order: wait_lock first, then p->lock (same as kwait)
+    acquire(&wait_lock);
+    acquire(&p->lock);
+    if (p->state == UNUSED) {
+      release(&p->lock);
+      release(&wait_lock);
+      continue;
+    }
+    info.pid = p->pid;
+    info.ppid = p->parent ? p->parent->pid : 0; // init has no parent
+    info.state = p->state;
+    info.sz = p->sz;
+    safestrcpy(info.name, p->name, sizeof(info.name));
+    release(&p->lock);
+    release(&wait_lock);
+
+    // copyout may sleep, so no locks may be held here
+    if (copyout(me->pagetable, me->sz,
+                buf + (uint64)n * sizeof(info),
+                (char *)&info, sizeof(info)) < 0)
+      return -1;
+    n++;
+  }
+  return n;
 }

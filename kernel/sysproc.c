@@ -110,3 +110,17 @@ sys_uptime(void)
   release(&tickslock);
   return xticks;
 }
+// copy info about up to max in-use processes to the user buffer buf.
+// returns the number of entries written, or -1 on error.
+uint64
+sys_getprocs(void)
+{
+  uint64 buf;
+  int max;
+
+  argaddr(0, &buf);
+  argint(1, &max);
+  if (max <= 0)
+    return -1;
+  return kgetprocs(buf, max);
+}
