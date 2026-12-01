@@ -89,6 +89,11 @@ struct proc {
   int xstate;           // Exit status to be returned to parent's wait
   int pid;              // Process ID
 
+  // Sleep monitoring statistics
+  uint64 sleep_count;
+  uint64 sleep_start;
+  uint64 sleep_total;
+
   // wait_lock must be held when using this:
   struct proc *parent; // Parent process
 

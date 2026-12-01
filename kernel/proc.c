@@ -125,6 +125,11 @@ found:
   p->pid = allocpid();
   p->state = USED;
 
+  // Initialize sleep statistics
+  p->sleep_count = 0;
+  p->sleep_start = 0;
+  p->sleep_total = 0;
+
   // Allocate a trapframe page.
   if ((p->trapframe = (struct trapframe *)kalloc()) == 0) {
     freeproc(p);
@@ -564,10 +569,17 @@ sleep(void)
   struct proc *p = myproc();
 
   acquire(&p->lock);
+
   if (p->chan != 0) {
+
+    // Record sleep statistics
+    p->sleep_count++;
+    p->sleep_start = r_time();
+
     p->state = SLEEPING;
     sched();
   }
+
   release(&p->lock);
 }
 
@@ -579,17 +591,20 @@ wakeup(void *chan)
 
   for (p = proc; p < &proc[NPROC]; p++) {
     acquire(&p->lock);
+
     if (p->chan == chan) {
-      // If the process is waiting for wakeups on this channel,
-      // signal that the wakeup happened by clearing p->chan.
       p->chan = 0;
 
-      // If this waiting process has gotten so far as to actually
-      // go to sleep, also set it back to RUNNING.
       if (p->state == SLEEPING) {
+
+        // Calculate sleep duration
+        p->sleep_total += r_time() - p->sleep_start;
+        p->sleep_start = 0;
+
         p->state = RUNNABLE;
       }
     }
+
     release(&p->lock);
   }
 }
@@ -610,7 +625,10 @@ kkill(int pid)
     if (p->pid == pid) {
       p->killed = 1;
       if (p->state == SLEEPING) {
-        // Wake process from sleep().
+        // Record sleep duration before waking
+        p->sleep_total += r_time() - p->sleep_start;
+        p->sleep_start = 0;
+
         p->state = RUNNABLE;
       }
       release(&p->lock);

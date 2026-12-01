@@ -110,3 +110,32 @@ sys_uptime(void)
   release(&tickslock);
   return xticks;
 }
+
+
+
+// Return sleep statistics of the current process.
+uint64
+sys_sleepstats(void)
+{
+  int type;
+  uint64 result;
+  struct proc *p = myproc();
+
+  argint(0, &type);
+
+  acquire(&p->lock);
+
+  if (type == 0) {
+    result = p->sleep_count;
+  }
+  else if (type == 1) {
+    result = p->sleep_total;
+  }
+  else {
+    result = (uint64)-1;
+  }
+
+  release(&p->lock);
+
+  return result;
+}
