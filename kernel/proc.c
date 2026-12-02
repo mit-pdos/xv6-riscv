@@ -27,6 +27,29 @@ extern char trampoline[]; // trampoline.S
 // must be acquired before any p->lock.
 struct spinlock wait_lock;
 
+#ifdef SCHEDULER_MLFQ
+static uint64 mlfq_ticks;
+static uint64 entry_order;
+
+// Caller holds p->lock. Wakeup can already hold tickslock, so do not take it here.
+static void
+record_queue_entry(struct proc *p)
+{
+  p->queue_entry_tick = __atomic_load_n(&mlfq_ticks, __ATOMIC_RELAXED);
+  p->queue_entry_order = __atomic_add_fetch(&entry_order, 1, __ATOMIC_RELAXED);
+}
+#endif
+
+// Called with p->lock on each transition into a ready queue.
+static void
+make_runnable(struct proc *p)
+{
+#ifdef SCHEDULER_MLFQ
+  record_queue_entry(p);
+#endif
+  p->state = RUNNABLE;
+}
+
 // Allocate a page for each process's kernel stack.
 // Map it high in memory, followed by an invalid
 // guard page.
@@ -232,7 +255,7 @@ userinit(void)
 
   p->cwd = namei("/");
 
-  p->state = RUNNABLE;
+  make_runnable(p);
 
   release(&p->lock);
 }
@@ -311,7 +334,7 @@ kfork(void)
   release(&wait_lock);
 
   acquire(&np->lock);
-  np->state = RUNNABLE;
+  make_runnable(np);
   release(&np->lock);
 
   return pid;
@@ -454,11 +477,13 @@ runproc(struct cpu *c, struct proc *p)
 void
 mlfq_age(void)
 {
+  __atomic_add_fetch(&mlfq_ticks, 1, __ATOMIC_RELAXED);
   for (struct proc *p = proc; p < &proc[NPROC]; p++) {
     acquire(&p->lock);
     if (p->state == RUNNABLE && p->queue_level > 1 &&
         ++p->wait_ticks >= MLFQ_AGING_TICKS) {
       p->queue_level--;
+      record_queue_entry(p);
       p->wait_ticks = 0;
     }
     release(&p->lock);
@@ -526,6 +551,35 @@ pick_sjf(uint *seed)
   return 0;
 }
 
+// Scan one lock at a time, then confirm the winning queue entry is still ready.
+static struct proc *
+pick_fcfs(void)
+{
+  struct proc *first = 0;
+  uint64 tick = 0, order = 0;
+
+  for (struct proc *p = proc; p < &proc[NPROC]; p++) {
+    acquire(&p->lock);
+    if (p->state == RUNNABLE && p->queue_level == 3 &&
+        (first == 0 || p->queue_entry_tick < tick ||
+         (p->queue_entry_tick == tick && p->queue_entry_order < order))) {
+      first = p;
+      tick = p->queue_entry_tick;
+      order = p->queue_entry_order;
+    }
+    release(&p->lock);
+  }
+
+  if (first) {
+    acquire(&first->lock);
+    if (first->state == RUNNABLE && first->queue_level == 3 &&
+        first->queue_entry_order == order)
+      return first;
+    release(&first->lock);
+  }
+  return 0;
+}
+
 // Find a runnable process at this level, starting after the last selection.
 // Return with its lock held so another CPU cannot dispatch it as well.
 static struct proc *
@@ -560,7 +614,6 @@ scheduler(void)
 
 #ifdef SCHEDULER_MLFQ
   int next_rr = 0;
-  int next_lower = 0;
   uint sjf_seed = (uint)cpuid() + 1;
 #endif
   c->proc = 0;
@@ -577,9 +630,8 @@ scheduler(void)
     p = pick_rr(1, &next_rr);
     if (p == 0)
       p = pick_sjf(&sjf_seed);
-    // Temporary rotation until the lower-queue policies are integrated.
     if (p == 0)
-      p = pick_rr(3, &next_lower);
+      p = pick_fcfs();
     if (p) {
       p->quantum_ticks = 0;
       p->wait_ticks = 0;
@@ -639,7 +691,7 @@ yield(void)
 {
   struct proc *p = myproc();
   acquire(&p->lock);
-  p->state = RUNNABLE;
+  make_runnable(p);
   sched();
   release(&p->lock);
 }
@@ -724,7 +776,7 @@ wakeup(void *chan)
       // If this waiting process has gotten so far as to actually
       // go to sleep, also set it back to RUNNING.
       if (p->state == SLEEPING) {
-        p->state = RUNNABLE;
+        make_runnable(p);
       }
     }
     release(&p->lock);
@@ -748,7 +800,7 @@ kkill(int pid)
       p->killed = 1;
       if (p->state == SLEEPING) {
         // Wake process from sleep().
-        p->state = RUNNABLE;
+        make_runnable(p);
       }
       release(&p->lock);
       return 0;

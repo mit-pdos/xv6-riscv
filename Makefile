@@ -164,6 +164,10 @@ UPROGS=\
 	$U/_dorphan\
 	$U/_sync\
 
+ifeq ($(SCHEDULER),MLFQ)
+UPROGS += $U/_fcfstest
+endif
+
 # Opt-in workload and timer trace for the queue 1 behavioral test.
 ifeq ($(RR_TEST),1)
 ifneq ($(SCHEDULER),MLFQ)

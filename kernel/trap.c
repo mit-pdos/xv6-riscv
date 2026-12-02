@@ -36,7 +36,9 @@ timer_yield(void)
 #ifdef SCHEDULER_MLFQ
   struct proc *p = myproc();
   acquire(&p->lock);
-  int expired = p->queue_level != 1 || ++p->quantum_ticks >= RR_QUANTUM;
+  int expired = p->queue_level == 2;
+  if (p->queue_level == 1)
+    expired = ++p->quantum_ticks >= RR_QUANTUM;
 #ifdef RR_TEST
   if (p->queue_level == 1 && strncmp(p->name, "rrtest", sizeof("rrtest")) == 0)
     printk("rrtick cpu=%d pid=%d slice=%d\n", cpuid(), p->pid, p->quantum_ticks);
