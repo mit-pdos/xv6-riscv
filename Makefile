@@ -173,6 +173,14 @@ $K/%.o: CPPFLAGS += -DRR_TEST
 UPROGS += $U/_rrtest
 endif
 
+# Opt-in boot checks for the production SJF and aging helpers.
+ifeq ($(MLFQ_TEST),1)
+ifneq ($(SCHEDULER),MLFQ)
+$(error MLFQ_TEST=1 requires SCHEDULER=MLFQ)
+endif
+$K/%.o: CPPFLAGS += -DMLFQ_TEST
+endif
+
 fs.img: mkfs/mkfs README $(UPROGS)
 	mkfs/mkfs fs.img README $(UPROGS)
 

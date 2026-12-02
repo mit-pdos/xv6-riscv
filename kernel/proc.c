@@ -526,6 +526,75 @@ pick_sjf(uint *seed)
   return 0;
 }
 
+#ifdef MLFQ_TEST
+static void
+check_sjf(uint seed, struct proc *expected)
+{
+  struct proc *selected = pick_sjf(&seed);
+  if (selected) {
+    if (!holding(&selected->lock))
+      panic("MLFQ selftest: SJF returned an unlocked process");
+    release(&selected->lock);
+  }
+  if (selected != expected)
+    panic("MLFQ selftest: unexpected SJF selection");
+}
+
+// Run before userinit and before the other harts start scheduling.
+void
+mlfq_selftest(void)
+{
+  struct proc *longest = &proc[0];
+  struct proc *shortest = &proc[1];
+  struct proc *sleeper = &proc[2];
+
+  check_sjf(1, 0);
+  longest->pid = 1;
+  longest->state = RUNNABLE;
+  longest->queue_level = 2;
+  longest->burst_time = 9;
+  longest->confidence = 0;
+  shortest->pid = 2;
+  shortest->state = RUNNABLE;
+  shortest->queue_level = 2;
+  shortest->burst_time = 2;
+  shortest->confidence = 100;
+  sleeper->state = SLEEPING;
+  sleeper->queue_level = 2;
+  sleeper->burst_time = 1;
+  sleeper->confidence = 100;
+
+  check_sjf(1, shortest);
+  // Seed 1 rolls 96, so the shorter job is skipped at confidence 50.
+  shortest->confidence = 50;
+  check_sjf(1, longest);
+  printk("MLFQ selftest: SJF PASS\n");
+
+  shortest->queue_level = 3;
+  for (int level = 3; level > 1; level--) {
+    for (int tick = 1; tick < MLFQ_AGING_TICKS; tick++)
+      mlfq_age();
+    if (shortest->queue_level != level ||
+        shortest->wait_ticks != MLFQ_AGING_TICKS - 1 ||
+        sleeper->queue_level != 2 || sleeper->wait_ticks != 0)
+      panic("MLFQ selftest: aging before threshold");
+    mlfq_age();
+    if (shortest->queue_level != level - 1 || shortest->wait_ticks != 0)
+      panic("MLFQ selftest: aging at threshold");
+  }
+  printk("MLFQ selftest: aging PASS (3->2->1)\n");
+
+  for (struct proc *p = longest; p <= sleeper; p++) {
+    p->pid = 0;
+    p->queue_level = 0;
+    p->wait_ticks = 0;
+    p->burst_time = 0;
+    p->confidence = 0;
+    p->state = UNUSED;
+  }
+}
+#endif
+
 // Find a runnable process at this level, starting after the last selection.
 // Return with its lock held so another CPU cannot dispatch it as well.
 static struct proc *
