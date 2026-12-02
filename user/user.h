@@ -1,6 +1,7 @@
 #define SBRK_ERROR ((char *)-1)
 
 struct stat;
+struct pinfo;
 
 // system calls
 int fork(void);
@@ -25,6 +26,9 @@ char *sys_sbrk(int, int);
 int pause(int);
 int uptime(void);
 int sync(void);
+// Copy up to max non-UNUSED entries into buf and return the count.
+// Return 0 for max == 0, or -1 for max < 0 or an invalid buffer when max > 0.
+int getprocs(struct pinfo *buf, int max);
 
 // ulib.c
 int stat(const char *, struct stat *);
