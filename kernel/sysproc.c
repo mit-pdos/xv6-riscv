@@ -37,6 +37,14 @@ sys_wait(void)
 }
 
 uint64
+sys_waitstats(void)
+{
+  uint64 p;
+  argaddr(0, &p);
+  return kwaitstats(p);
+}
+
+uint64
 sys_sbrk(void)
 {
   uint64 addr;
