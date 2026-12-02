@@ -710,10 +710,10 @@ getprocs(uint64 addr, int max)
   struct proc *caller = myproc();
   int count = 0;
 
-  if (addr == 0 || max < 0)
-    return -1;
   if (max == 0)
     return 0;
+  if (addr == 0 || max < 0)
+    return -1;
 
   // Keep the snapshot off the small kernel stack.
   _Static_assert(NPROC * sizeof(struct pinfo) <= PGSIZE, "pinfo snapshot too large");
