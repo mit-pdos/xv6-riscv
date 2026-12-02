@@ -127,14 +127,14 @@ kexec(char *path, char **argv)
   for (last = s = path; *s; s++)
     if (*s == '/')
       last = s + 1;
+  // Publish the new image name and size together for getprocs.
+  acquire(&p->lock);
   safestrcpy(p->name, last, sizeof(p->name));
 
 #ifdef SCHEDULER_MLFQ
   if (strncmp(last, "sh", sizeof("sh")) == 0) {
-    acquire(&p->lock);
     p->queue_level = 1;
     p->quantum_ticks = 0;
-    release(&p->lock);
   }
 #endif
 
@@ -142,6 +142,7 @@ kexec(char *path, char **argv)
   oldpagetable = p->pagetable;
   p->pagetable = pagetable;
   p->sz = sz;
+  release(&p->lock);
   p->trapframe->epc = elf.entry; // initial program counter = ulib.c:start()
   p->trapframe->sp = sp;         // initial stack pointer
   proc_freepagetable(oldpagetable, oldsz);
