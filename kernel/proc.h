@@ -94,8 +94,17 @@ struct proc {
   uint64 vruntime;
   uint64 slice;
   uint64 slice_used;
+   // MLFQ scheduling information
+  int queue;          // queue number: 0=RR, 1=SJF, 2=FCFS
+  uint queue_enter;   // tick when process entered current queue (for FCFS)
+  uint wait_time;     // waiting ticks in current queue (for aging)
+  int confidence;     // confidence level 0..100 (for SJF)
+  int burst_time;     // estimated burst time (for SJF)
+  int rr_ticks;       // ticks used in current RR quantum
+
   // wait_lock must be held when using this:
   struct proc *parent; // Parent process
+
 
   // these are private to the process, so p->lock need not be held.
   uint64 kstack;               // Virtual address of kernel stack

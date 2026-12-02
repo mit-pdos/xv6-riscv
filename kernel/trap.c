@@ -82,13 +82,22 @@ usertrap(void)
     kexit(-1);
 
   if (which_dev == 2) {
-  #ifdef SCHEDULER_CFS
-  if (cfs_tick())
+#ifdef SCHEDULER_CFS
+    if (cfs_tick())
+      yield();
+#elif defined(SCHEDULER_MLFQ)
+    struct proc *cur = myproc();
+    if (cur != 0 && cur->queue == 0) {
+      cur->rr_ticks++;
+      if (cur->rr_ticks >= RR_QUANTUM) {
+        cur->rr_ticks = 0;
+        yield();
+      }
+    }
+#else
     yield();
-  #else
-  yield();
-  #endif
-}
+#endif
+  }
   prepare_return();
 
   // the user page table to switch to, for trampoline.S
@@ -158,13 +167,22 @@ kerneltrap()
   }
 
   if (which_dev == 2 && myproc() != 0) {
-  #ifdef SCHEDULER_CFS
-  if (cfs_tick())
+#ifdef SCHEDULER_CFS
+    if (cfs_tick())
+      yield();
+#elif defined(SCHEDULER_MLFQ)
+    struct proc *cur = myproc();
+    if (cur != 0 && cur->queue == 0) {
+      cur->rr_ticks++;
+      if (cur->rr_ticks >= RR_QUANTUM) {
+        cur->rr_ticks = 0;
+        yield();
+      }
+    }
+#else
     yield();
-  #else
-  yield();
-  #endif
-}
+#endif
+  }
   // the yield() may have caused some traps to occur,
   // so restore trap registers for use by kernelvec.S's sepc instruction.
   w_sepc(sepc);
@@ -179,6 +197,9 @@ clockintr()
     ticks++;
     wakeup(&ticks);
     release(&tickslock);
+#ifdef SCHEDULER_MLFQ
+    mlfq_age();
+#endif
   }
 
   // ask for the next timer interrupt. this also clears

@@ -99,6 +99,8 @@ kexec(char *path, char **argv)
   // Copy argument strings into new stack, remember their
   // addresses in ustack[].
   for (argc = 0; argv[argc]; argc++) {
+    if (argc >= MAXARG)
+      goto bad;
     sp -= strlen(argv[argc]) + 1;
     sp -= sp % 16; // riscv sp must be 16-byte aligned
     if (sp < stackbase)
@@ -128,6 +130,13 @@ kexec(char *path, char **argv)
     if (*s == '/')
       last = s + 1;
   safestrcpy(p->name, last, sizeof(p->name));
+
+#ifdef SCHEDULER_MLFQ
+  if (strncmp(p->name, "sh", 3) == 0)
+    p->queue = 0;
+  p->queue_enter = ticks;
+  p->wait_time = 0;
+#endif
 
   // Commit to the user image.
   oldpagetable = p->pagetable;

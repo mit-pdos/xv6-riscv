@@ -171,6 +171,13 @@ UPROGS=\
 	$U/_cfsplacetest\
 	$U/_cfstest4\
 	$U/_nicetest\
+	$U/_tburst\
+	$U/_tage\
+	$U/_trr\
+	$U/_tsjf\
+	$U/_tqueue\
+	$U/_mlfqtest\
+	$U/_mlfqfulltest\
 
 fs.img: mkfs/mkfs README $(UPROGS)
 	mkfs/mkfs fs.img README $(UPROGS)

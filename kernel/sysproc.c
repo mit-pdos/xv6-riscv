@@ -150,6 +150,11 @@ sys_getprocs(void)
       else
         ktmp[count].ppid=0;
 
+      ktmp[count].queue = p->queue;
+      ktmp[count].wait_time = p->wait_time;
+      ktmp[count].confidence = p->confidence;
+      ktmp[count].burst_time = p->burst_time;
+
       count++;
     }
     release(&p->lock);
@@ -176,4 +181,18 @@ sys_setnice(void)
   argint(1, &nice);
 
   return ksetnice(pid, nice);
+}
+
+uint64
+sys_setburst(void)
+{
+  int pid;
+  int burst;
+  int conf;
+
+  argint(0, &pid);
+  argint(1, &burst);
+  argint(2, &conf);
+
+  return ksetburst(pid, burst, conf);
 }

@@ -96,6 +96,10 @@ void            scheduler(void) __attribute__((noreturn));
 #ifdef SCHEDULER_CFS
 int cfs_tick(void);
 #endif
+#ifdef SCHEDULER_MLFQ
+void            mlfq_age(void);
+int             ksetburst(int, int, int);
+#endif
 void            sched(void);
 void            sleep_prepare(void*);
 void            sleep(void);

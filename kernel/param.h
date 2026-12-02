@@ -12,3 +12,9 @@
 #define FSSIZE      2000              // size of file system in blocks
 #define MAXPATH     128               // maximum file path name
 #define USERSTACK   1                 // user stack pages
+
+// MLFQ scheduler tunables
+#ifdef SCHEDULER_MLFQ
+#define RR_QUANTUM       5            // round-robin quantum (ticks) for Q0
+#define AGING_THRESHOLD  800          // ticks in queue before promotion
+#endif
