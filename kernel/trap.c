@@ -188,6 +188,10 @@ clockintr()
   if (cpuid() == 0) {
     acquire(&tickslock);
     ticks++;
+#ifdef SCHEDULER_MLFQ
+    // Charge each ready process once per global tick, before waking sleepers.
+    mlfq_age();
+#endif
     wakeup(&ticks);
     release(&tickslock);
   }

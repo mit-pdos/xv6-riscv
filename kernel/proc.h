@@ -91,6 +91,9 @@ struct proc {
 
   int queue_level;      // MLFQ priority (1 is highest)
   int quantum_ticks;    // Timer ticks consumed in the current turn
+  uint wait_ticks;      // Consecutive ticks spent runnable
+  int burst_time;       // Estimated CPU burst in ticks
+  int confidence;       // Acceptance threshold (0 to 100)
 
   // wait_lock must be held when using this:
   struct proc *parent; // Parent process

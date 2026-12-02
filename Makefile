@@ -144,6 +144,7 @@ UPROGS=\
 	$U/_echo\
 	$U/_ps\
 	$U/_procstest\
+	$U/_mlfqtest\
 	$U/_forktest\
 	$U/_grep\
 	$U/_init\
