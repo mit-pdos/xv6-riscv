@@ -778,6 +778,7 @@ getprocs(uint64 addr, int max)
       info->pid = p->pid;
       info->ppid = p->parent ? p->parent->pid : 0;
       info->state = p->state;
+      info->queue_level = p->queue_level;
       info->sz = p->sz;
       safestrcpy(info->name, p->name, sizeof(info->name));
     }

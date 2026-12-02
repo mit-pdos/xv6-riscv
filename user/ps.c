@@ -26,13 +26,14 @@ main(void)
     exit(1);
   }
 
-  printf("PID\tPPID\tSTATE\t\tSIZE\tNAME\n");
+  printf("PID\tPPID\tSTATE\t\tQUEUE\tSIZE\tNAME\n");
   for (int i = 0; i < count; i++) {
     struct pinfo *p = &procs[i];
     const char *state = state_name(p->state);
     p->name[sizeof(p->name) - 1] = 0;
-    printf("%d\t%d\t%s%s%lu\t%s\n", p->pid, p->ppid, state,
-           strlen(state) < 8 ? "\t\t" : "\t", p->sz, p->name);
+    printf("%d\t%d\t%s%s%d\t%lu\t%s\n", p->pid, p->ppid, state,
+           strlen(state) < 8 ? "\t\t" : "\t", p->queue_level, p->sz,
+           p->name);
   }
   exit(0);
 }
