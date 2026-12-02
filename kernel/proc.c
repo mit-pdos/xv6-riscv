@@ -127,6 +127,9 @@ found:
   p->state = USED;
   p->queue_level = 3;
   p->quantum_ticks = 0;
+  p->wait_ticks = 0;
+  p->burst_time = 2;
+  p->confidence = 50;
 
   // Allocate a trapframe page.
   if ((p->trapframe = (struct trapframe *)kalloc()) == 0) {
@@ -442,6 +445,81 @@ runproc(struct cpu *c, struct proc *p)
 }
 
 #ifdef SCHEDULER_MLFQ
+void
+mlfq_age(void)
+{
+  for (struct proc *p = proc; p < &proc[NPROC]; p++) {
+    acquire(&p->lock);
+    if (p->state == RUNNABLE && p->queue_level > 1 &&
+        ++p->wait_ticks >= MLFQ_AGING_TICKS) {
+      p->queue_level--;
+      p->wait_ticks = 0;
+    }
+    release(&p->lock);
+  }
+}
+
+// Per-CPU LCG: unsigned 32-bit overflow provides modulus 2^32.
+static uint
+sjf_roll(uint *seed)
+{
+  *seed = 1664525U * *seed + 1013904223U;
+  return (*seed >> 16) % 100;
+}
+
+static struct proc *
+pick_sjf(uint *seed)
+{
+  struct {
+    struct proc *p;
+    int pid;
+    int burst;
+  } candidates[NPROC];
+  int count = 0;
+
+  for (struct proc *p = proc; p < &proc[NPROC]; p++) {
+    acquire(&p->lock);
+    if (p->state == RUNNABLE && p->queue_level == 2) {
+      int i = count++;
+      while (i > 0 &&
+             (candidates[i - 1].burst > p->burst_time ||
+              (candidates[i - 1].burst == p->burst_time &&
+               candidates[i - 1].pid > p->pid))) {
+        candidates[i] = candidates[i - 1];
+        i--;
+      }
+      candidates[i].p = p;
+      candidates[i].pid = p->pid;
+      candidates[i].burst = p->burst_time;
+    }
+    release(&p->lock);
+  }
+
+  // Another CPU may have dispatched a candidate since the snapshot.
+  struct proc *fallback = 0;
+  int fallback_pid = 0;
+  for (int i = 0; i < count; i++) {
+    struct proc *p = candidates[i].p;
+    acquire(&p->lock);
+    if (p->pid == candidates[i].pid && p->state == RUNNABLE &&
+        p->queue_level == 2) {
+      if (i == count - 1 || sjf_roll(seed) <= (uint)p->confidence)
+        return p;
+      fallback = p;
+      fallback_pid = p->pid;
+    }
+    release(&p->lock);
+  }
+  if (fallback) {
+    acquire(&fallback->lock);
+    if (fallback->pid == fallback_pid && fallback->state == RUNNABLE &&
+        fallback->queue_level == 2)
+      return fallback;
+    release(&fallback->lock);
+  }
+  return 0;
+}
+
 // Find a runnable process at this level, starting after the last selection.
 // Return with its lock held so another CPU cannot dispatch it as well.
 static struct proc *
@@ -477,6 +555,7 @@ scheduler(void)
 #ifdef SCHEDULER_MLFQ
   int next_rr = 0;
   int next_lower = 0;
+  uint sjf_seed = (uint)cpuid() + 1;
 #endif
   c->proc = 0;
   for (;;) {
@@ -490,11 +569,14 @@ scheduler(void)
 
 #ifdef SCHEDULER_MLFQ
     p = pick_rr(1, &next_rr);
+    if (p == 0)
+      p = pick_sjf(&sjf_seed);
     // Temporary rotation until the lower-queue policies are integrated.
     if (p == 0)
       p = pick_rr(3, &next_lower);
     if (p) {
       p->quantum_ticks = 0;
+      p->wait_ticks = 0;
       runproc(c, p);
       release(&p->lock);
       continue;
@@ -779,6 +861,9 @@ getprocs(uint64 addr, int max)
       info->ppid = p->parent ? p->parent->pid : 0;
       info->state = p->state;
       info->queue_level = p->queue_level;
+      info->wait_ticks = p->wait_ticks;
+      info->burst_time = p->burst_time;
+      info->confidence = p->confidence;
       info->sz = p->sz;
       safestrcpy(info->name, p->name, sizeof(info->name));
     }
