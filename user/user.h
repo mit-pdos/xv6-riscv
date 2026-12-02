@@ -1,7 +1,8 @@
+#include "kernel/pinfo.h"
+
 #define SBRK_ERROR ((char *)-1)
 
 struct stat;
-struct pinfo;
 
 // system calls
 int fork(void);
