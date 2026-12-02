@@ -12,3 +12,4 @@ _*
 TAGS
 .clangd
 .compile_commands.json
+.cache/
