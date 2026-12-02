@@ -293,6 +293,12 @@ kfork(void)
 
   safestrcpy(np->name, p->name, sizeof(p->name));
 
+#ifdef RR_TEST
+  // Put only the test driver's children in queue 1 to exercise RR before aging.
+  if (strncmp(p->name, "rrtest", sizeof("rrtest")) == 0)
+    np->queue_level = 1;
+#endif
+
   pid = np->pid;
 
   release(&np->lock);
