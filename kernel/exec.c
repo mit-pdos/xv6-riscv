@@ -129,6 +129,15 @@ kexec(char *path, char **argv)
       last = s + 1;
   safestrcpy(p->name, last, sizeof(p->name));
 
+#ifdef SCHEDULER_MLFQ
+  if (strncmp(last, "sh", sizeof("sh")) == 0) {
+    acquire(&p->lock);
+    p->queue_level = 1;
+    p->quantum_ticks = 0;
+    release(&p->lock);
+  }
+#endif
+
   // Commit to the user image.
   oldpagetable = p->pagetable;
   p->pagetable = pagetable;

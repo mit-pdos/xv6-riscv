@@ -55,6 +55,15 @@ endif
 QEMU = qemu-system-riscv64
 MIN_QEMU_VERSION = 7.2
 
+SCHEDULER ?= RR
+ifeq ($(SCHEDULER),RR)
+$K/%.o: CPPFLAGS += -DSCHEDULER_RR
+else ifeq ($(SCHEDULER),MLFQ)
+$K/%.o: CPPFLAGS += -DSCHEDULER_MLFQ
+else
+$(error Unknown SCHEDULER '$(SCHEDULER)'; use RR or MLFQ)
+endif
+
 CC = $(TOOLPREFIX)gcc
 LD = $(TOOLPREFIX)ld
 OBJCOPY = $(TOOLPREFIX)objcopy

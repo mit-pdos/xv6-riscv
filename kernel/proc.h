@@ -89,6 +89,9 @@ struct proc {
   int xstate;           // Exit status to be returned to parent's wait
   int pid;              // Process ID
 
+  int queue_level;      // MLFQ priority (1 is highest)
+  int quantum_ticks;    // Timer ticks consumed in the current turn
+
   // wait_lock must be held when using this:
   struct proc *parent; // Parent process
 

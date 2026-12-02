@@ -29,6 +29,21 @@ trapinithart(void)
   w_stvec((uint64)kernelvec);
 }
 
+// Account for timer interrupts in both user and kernel mode.
+static void
+timer_yield(void)
+{
+#ifdef SCHEDULER_MLFQ
+  struct proc *p = myproc();
+  acquire(&p->lock);
+  int expired = p->queue_level != 1 || ++p->quantum_ticks >= RR_QUANTUM;
+  release(&p->lock);
+  if (!expired)
+    return;
+#endif
+  yield();
+}
+
 //
 // handle an interrupt, exception, or system call from user space.
 // called from, and returns to, trampoline.S
@@ -83,7 +98,7 @@ usertrap(void)
 
   // give up the CPU if this is a timer interrupt.
   if (which_dev == 2)
-    yield();
+    timer_yield();
 
   prepare_return();
 
@@ -155,7 +170,7 @@ kerneltrap()
 
   // give up the CPU if this is a timer interrupt.
   if (which_dev == 2 && myproc() != 0)
-    yield();
+    timer_yield();
 
   // the yield() may have caused some traps to occur,
   // so restore trap registers for use by kernelvec.S's sepc instruction.

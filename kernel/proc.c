@@ -125,6 +125,8 @@ allocproc(void)
 found:
   p->pid = allocpid();
   p->state = USED;
+  p->queue_level = 3;
+  p->quantum_ticks = 0;
 
   // Allocate a trapframe page.
   if ((p->trapframe = (struct trapframe *)kalloc()) == 0) {
@@ -223,6 +225,7 @@ userinit(void)
 
   p = allocproc();
   initproc = p;
+  p->queue_level = 1;
 
   p->cwd = namei("/");
 
@@ -419,6 +422,45 @@ kwait(uint64 addr)
   }
 }
 
+// Caller holds p->lock across the switch.
+static void
+runproc(struct cpu *c, struct proc *p)
+{
+  // Switch to chosen process.  It is the process's job
+  // to release its lock and then reacquire it
+  // before jumping back to us.
+  p->state = RUNNING;
+  c->proc = p;
+  swtch(&c->context, &p->context);
+
+  // Don't re-enable interrupts on release.
+  mycpu()->intena = 0;
+
+  // Process is done running for now.
+  // It should have changed its p->state before coming back.
+  c->proc = 0;
+}
+
+#ifdef SCHEDULER_MLFQ
+// Find a runnable process at this level, starting after the last selection.
+// Return with its lock held so another CPU cannot dispatch it as well.
+static struct proc *
+pick_rr(int level, int *next)
+{
+  for (int i = 0; i < NPROC; i++) {
+    int slot = (*next + i) % NPROC;
+    struct proc *p = &proc[slot];
+    acquire(&p->lock);
+    if (p->state == RUNNABLE && p->queue_level == level) {
+      *next = (slot + 1) % NPROC;
+      return p;
+    }
+    release(&p->lock);
+  }
+  return 0;
+}
+#endif
+
 // Per-CPU process scheduler.
 // Each CPU calls scheduler() after setting itself up.
 // Scheduler never returns.  It loops, doing:
@@ -432,6 +474,10 @@ scheduler(void)
   struct proc *p;
   struct cpu *c = mycpu();
 
+#ifdef SCHEDULER_MLFQ
+  int next_rr = 0;
+  int next_lower = 0;
+#endif
   c->proc = 0;
   for (;;) {
     // The most recent process to run may have had interrupts
@@ -442,23 +488,24 @@ scheduler(void)
     intr_on();
     intr_off();
 
+#ifdef SCHEDULER_MLFQ
+    p = pick_rr(1, &next_rr);
+    // Temporary rotation until the lower-queue policies are integrated.
+    if (p == 0)
+      p = pick_rr(3, &next_lower);
+    if (p) {
+      p->quantum_ticks = 0;
+      runproc(c, p);
+      release(&p->lock);
+      continue;
+    }
+    asm volatile("wfi");
+#else
     int found = 0;
     for (p = proc; p < &proc[NPROC]; p++) {
       acquire(&p->lock);
       if (p->state == RUNNABLE) {
-        // Switch to chosen process.  It is the process's job
-        // to release its lock and then reacquire it
-        // before jumping back to us.
-        p->state = RUNNING;
-        c->proc = p;
-        swtch(&c->context, &p->context);
-
-        // Don't re-enable interrupts on release.
-        mycpu()->intena = 0;
-
-        // Process is done running for now.
-        // It should have changed its p->state before coming back.
-        c->proc = 0;
+        runproc(c, p);
         found = 1;
       }
       release(&p->lock);
@@ -467,6 +514,7 @@ scheduler(void)
       // nothing to run; stop running on this core until an interrupt.
       asm volatile("wfi");
     }
+#endif
   }
 }
 
