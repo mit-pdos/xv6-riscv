@@ -4,6 +4,7 @@
 #include "riscv.h"
 #include "spinlock.h"
 #include "proc.h"
+#include "pinfo.h"
 #include "defs.h"
 
 struct cpu cpus[NCPU];
@@ -700,4 +701,46 @@ procdump(void)
     printk("%d %s %s", p->pid, state, p->name);
     printk("\n");
   }
+}
+
+// Collect process records before copying them into the caller's address space.
+int
+getprocs(uint64 addr, int max)
+{
+  struct proc *caller = myproc();
+  int count = 0;
+
+  if (addr == 0 || max < 0)
+    return -1;
+  if (max == 0)
+    return 0;
+
+  // Keep the snapshot off the small kernel stack.
+  _Static_assert(NPROC * sizeof(struct pinfo) <= PGSIZE, "pinfo snapshot too large");
+  struct pinfo *records = kalloc();
+  if (records == 0)
+    return -1;
+  memset(records, 0, NPROC * sizeof(*records));
+
+  acquire(&wait_lock);
+  for (struct proc *p = proc; p < &proc[NPROC] && count < max; p++) {
+    acquire(&p->lock);
+    if (p->state != UNUSED) {
+      struct pinfo *info = &records[count++];
+      info->pid = p->pid;
+      info->ppid = p->parent ? p->parent->pid : 0;
+      info->state = p->state;
+      info->sz = p->sz;
+      safestrcpy(info->name, p->name, sizeof(info->name));
+    }
+    release(&p->lock);
+  }
+  release(&wait_lock);
+
+  uint64 bytes = count * sizeof(*records);
+  if (addr >= caller->sz || bytes > caller->sz - addr ||
+      copyout(caller->pagetable, caller->sz, addr, (char *)records, bytes) < 0)
+    count = -1;
+  kfree(records);
+  return count;
 }
