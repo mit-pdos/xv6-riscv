@@ -164,6 +164,15 @@ UPROGS=\
 	$U/_dorphan\
 	$U/_sync\
 
+# Opt-in workload and timer trace for the queue 1 behavioral test.
+ifeq ($(RR_TEST),1)
+ifneq ($(SCHEDULER),MLFQ)
+$(error RR_TEST=1 requires SCHEDULER=MLFQ)
+endif
+$K/%.o: CPPFLAGS += -DRR_TEST
+UPROGS += $U/_rrtest
+endif
+
 fs.img: mkfs/mkfs README $(UPROGS)
 	mkfs/mkfs fs.img README $(UPROGS)
 
