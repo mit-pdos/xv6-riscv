@@ -18,6 +18,9 @@ struct pinfo {
   int ppid;  // 0 if there is no parent.
   int state; // An enum pinfo_state value.
   int queue_level; // MLFQ priority (1 is highest).
+  uint wait_ticks;
+  int burst_time;
+  int confidence;
   uint64 sz; // Process size in bytes.
   char name[16];
 };
