@@ -482,6 +482,12 @@ mlfq_age(void)
     acquire(&p->lock);
     if (p->state == RUNNABLE && p->queue_level > 1 &&
         ++p->wait_ticks >= MLFQ_AGING_TICKS) {
+#ifdef MLFQ_TEST
+      if (strncmp(p->name, "agelive", sizeof("agelive")) == 0)
+        printk("agelive: promotion pid=%d tick=%u wait=%u %d->%d\n",
+               p->pid, ticks, p->wait_ticks, p->queue_level,
+               p->queue_level - 1);
+#endif
       p->queue_level--;
       record_queue_entry(p);
       p->wait_ticks = 0;

@@ -183,6 +183,7 @@ ifneq ($(SCHEDULER),MLFQ)
 $(error MLFQ_TEST=1 requires SCHEDULER=MLFQ)
 endif
 $K/%.o: CPPFLAGS += -DMLFQ_TEST
+UPROGS += $U/_agelive
 endif
 
 fs.img: mkfs/mkfs README $(UPROGS)
