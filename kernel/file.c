@@ -13,7 +13,9 @@
 #include "stat.h"
 #include "proc.h"
 
+struct sleeplock writegate;
 struct devsw devsw[NDEV];
+
 struct {
   struct spinlock lock;
   struct file file[NFILE];
@@ -22,6 +24,7 @@ struct {
 void
 fileinit(void)
 {
+  initsleeplock(&writegate, "file write");
   initlock(&ftable.lock, "ftable");
 }
 
@@ -55,7 +58,7 @@ filedup(struct file *f)
   return f;
 }
 
-// Close file f.  (Decrement ref count, close when reaches 0.)
+// Close file f. Decrement ref count and close when it reaches zero.
 void
 fileclose(struct file *f)
 {
@@ -83,7 +86,7 @@ fileclose(struct file *f)
 }
 
 // Get metadata about file f.
-// addr is a user virtual address, pointing to a struct stat.
+// addr points to a struct stat in user space.
 int
 filestat(struct file *f, uint64 addr)
 {
@@ -101,8 +104,7 @@ filestat(struct file *f, uint64 addr)
   return -1;
 }
 
-// Read from file f.
-// addr is a user virtual address.
+// Read from file f into a user buffer.
 int
 fileread(struct file *f, uint64 addr, int n)
 {
@@ -129,8 +131,7 @@ fileread(struct file *f, uint64 addr, int n)
   return r;
 }
 
-// Write to file f.
-// addr is a user virtual address.
+// Write to file f from a user buffer.
 int
 filewrite(struct file *f, uint64 addr, int n)
 {
@@ -146,12 +147,12 @@ filewrite(struct file *f, uint64 addr, int n)
       return -1;
     ret = devsw[f->major].write(1, addr, n);
   } else if (f->type == FD_INODE) {
-    // write a few blocks at a time to avoid exceeding
-    // the maximum log transaction size, including
-    // i-node, indirect block, allocation blocks,
-    // and 2 blocks of slop for non-aligned writes.
+    // Each chunk must fit in one log transaction.
     int max = ((MAXOPBLOCKS - 1 - 1 - 2) / 2) * BSIZE;
     int i = 0;
+
+    // Hold this lock across every chunk of the same write.
+    acquiresleep(&writegate);
     while (i < n) {
       int n1 = n - i;
       if (n1 > max)
@@ -159,17 +160,22 @@ filewrite(struct file *f, uint64 addr, int n)
 
       begin_op();
       ilock(f->ip);
+
+      if (f->append)
+        f->off = f->ip->size;
+
       if ((r = writei(f->ip, 1, addr + i, f->off, n1)) > 0)
         f->off += r;
+
       iunlock(f->ip);
       end_op();
 
-      if (r != n1) {
-        // error from writei
+      if (r != n1)
         break;
-      }
       i += r;
     }
+    releasesleep(&writegate);
+
     ret = (i == n ? n : -1);
   } else {
     panic("filewrite");
