@@ -93,6 +93,7 @@ struct proc {
   struct proc_stats stats;
   uint64 last_transition;
   int has_started;
+  int tickets;                 // lottery tickets (scheduling weight)
 
   // wait_lock must be held when using this:
   struct proc *parent; // Parent process

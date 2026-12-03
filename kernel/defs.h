@@ -99,6 +99,7 @@ void            sleep(void);
 void            userinit(void);
 int             kwait(uint64);
 int             kwaitstats(uint64);
+int             ksettickets(int);
 void            wakeup(void*);
 void            yield(void);
 int             either_copyout(int user_dst, uint64 dst, void *src, uint64 len);

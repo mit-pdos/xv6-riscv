@@ -159,6 +159,7 @@ found:
   memset(&p->stats, 0, sizeof(p->stats));
   p->last_transition = r_time();
   p->has_started = 0;
+  p->tickets = DEFAULT_TICKETS;
 
   // Allocate a trapframe page.
   if ((p->trapframe = (struct trapframe *)kalloc()) == 0) {
@@ -205,6 +206,7 @@ freeproc(struct proc *p)
   memset(&p->stats, 0, sizeof(p->stats));
   p->last_transition = 0;
   p->has_started = 0;
+  p->tickets = 0;
   p->state = UNUSED;
 }
 
@@ -326,6 +328,9 @@ kfork(void)
   np->cwd = idup(p->cwd);
 
   safestrcpy(np->name, p->name, sizeof(p->name));
+
+  // A child starts with the same number of lottery tickets as its parent.
+  np->tickets = p->tickets;
 
   pid = np->pid;
 
@@ -500,6 +505,21 @@ kwaitstats(uint64 addr)
     sleep();
     acquire(&wait_lock);
   }
+}
+
+// Set the number of lottery tickets of the calling process.
+// Returns 0 on success, -1 if n is out of range.
+int
+ksettickets(int n)
+{
+  struct proc *p = myproc();
+
+  if (n < 1 || n > MAX_TICKETS)
+    return -1;
+  acquire(&p->lock);
+  p->tickets = n;
+  release(&p->lock);
+  return 0;
 }
 
 // Per-CPU process scheduler.

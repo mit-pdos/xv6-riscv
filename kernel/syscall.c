@@ -104,6 +104,7 @@ extern uint64 sys_link(void);
 extern uint64 sys_mkdir(void);
 extern uint64 sys_close(void);
 extern uint64 sys_sync(void);
+extern uint64 sys_settickets(void);
 
 // An array mapping syscall numbers from syscall.h
 // to the function that handles the system call.
@@ -113,6 +114,7 @@ static uint64 (*syscalls[])(void) = {
   [SYS_exit]    = sys_exit,
   [SYS_wait]    = sys_wait,
   [SYS_waitstats] = sys_waitstats,
+  [SYS_settickets] = sys_settickets,
   [SYS_pipe]    = sys_pipe,
   [SYS_read]    = sys_read,
   [SYS_kill]    = sys_kill,
