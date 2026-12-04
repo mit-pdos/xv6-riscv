@@ -1,8 +1,12 @@
 #define SBRK_ERROR ((char *)-1)
+#include "kernel/pinfo.h"
 
 struct stat;
 
 // system calls
+int setnice(int pid, int nice);
+int getprocs(struct pinfo *buf, int max);
+int setburst(int pid, int burst, int conf);
 int fork(void);
 int exit(int) __attribute__((noreturn));
 int wait(int *);
