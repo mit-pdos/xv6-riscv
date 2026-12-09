@@ -5,13 +5,17 @@
 #include "spinlock.h"
 #include "proc.h"
 #include "defs.h"
-
+#include "pinfo.h"
 struct cpu cpus[NCPU];
 
 struct proc proc[NPROC];
 
 struct proc *initproc;
 
+#if defined(CFS)
+static uint64 cfs_min_vruntime = 0;
+static struct spinlock cfs_lock;
+#endif
 int nextpid = 1;
 struct spinlock pid_lock;
 
@@ -26,6 +30,47 @@ extern char trampoline[]; // trampoline.S
 // must be acquired before any p->lock.
 struct spinlock wait_lock;
 
+// Linear Congruential Generator: x(n+1) = (a*x(n) + c) mod 2^32
+// a = 1664525, c = 1013904223 (Numerical Recipes constants).
+// uint is 32 bits, so overflow gives "mod 2^32" automatically.
+static uint lcg_state = 12345;
+static struct spinlock lcg_lock;
+
+// Returns a pseudo-random number in 0..99.
+// (marked unused for now; it will be used by the SJF scheduler)
+__attribute__((unused)) static int
+lcg_rand(void)
+{
+  uint x;
+
+  acquire(&lcg_lock);
+  lcg_state = lcg_state * 1664525 + 1013904223;
+  x = lcg_state;
+  release(&lcg_lock);
+
+  // use the high bits: low bits of an LCG with modulus 2^k have short periods
+  return (x >> 16) % 100;
+}
+
+static const int nice_weights[40] = {
+  88761, 71755, 56483, 46273, 36291,
+  29154, 23254, 18705, 14949, 11916,
+  9548, 7620, 6100, 4904, 3906,
+  3121, 2501, 1991, 1586, 1277,
+  1024, 820, 655, 526, 423,
+  335, 272, 215, 172, 137,
+  110, 87, 70, 56, 45,
+  36, 29, 23, 18, 15
+};
+
+static int
+nice_to_weight(int nice)
+{
+  if (nice < -20 || nice > 19)
+    return -1;
+
+  return nice_weights[nice + 20];
+}
 // Allocate a page for each process's kernel stack.
 // Map it high in memory, followed by an invalid
 // guard page.
@@ -51,6 +96,10 @@ procinit(void)
 
   initlock(&pid_lock, "nextpid");
   initlock(&wait_lock, "wait_lock");
+  initlock(&lcg_lock, "lcg");
+  #if defined(CFS)
+  initlock(&cfs_lock, "cfs");
+  #endif
   for (p = proc; p < &proc[NPROC]; p++) {
     initlock(&p->lock, "proc");
     p->state = UNUSED;
@@ -124,6 +173,15 @@ allocproc(void)
 found:
   p->pid = allocpid();
   p->state = USED;
+  p->qlevel = 3;
+  p->qenter = ticks;
+  p->waittime = 0;
+  p->burst = DEFAULT_BURST;
+  p->confidence = DEFAULT_CONF;
+  p->qticks = 0;
+  p->nice = 0;
+  p->weight = NICE_0_LOAD;
+  p->vruntime = 0;
 
   // Allocate a trapframe page.
   if ((p->trapframe = (struct trapframe *)kalloc()) == 0) {
@@ -226,6 +284,7 @@ userinit(void)
   p->cwd = namei("/");
 
   p->state = RUNNABLE;
+  p->qlevel = 1;
 
   release(&p->lock);
 }
@@ -274,6 +333,25 @@ kfork(void)
     return -1;
   }
   np->sz = p->sz;
+  // init and its shell start in queue 1 (round robin);
+  // all other new processes keep the default queue 3.
+  if (p == initproc)
+    np->qlevel = 1;
+    #if defined(CFS)
+  // Inherit CFS attributes from parent.
+  np->nice = p->nice;
+  np->weight = p->weight;
+  np->qticks = 0;
+
+  // Child must not start behind the minimum virtual runtime.
+  acquire(&cfs_lock);
+
+  np->vruntime = p->vruntime;
+  if (np->vruntime < cfs_min_vruntime)
+    np->vruntime = cfs_min_vruntime;
+
+  release(&cfs_lock);
+#endif  
 
   // copy saved user registers.
   *(np->trapframe) = *(p->trapframe);
@@ -418,6 +496,247 @@ kwait(uint64 addr)
   }
 }
 
+#if defined(MLFQ)
+
+// ---------------------------------------------------------------
+// MLFQ: queue 1 = Round Robin, queue 2 = approximate SJF, queue 3 = FCFS
+// ---------------------------------------------------------------
+
+// index (in proc[]) of the last process that ran from queue 1
+static int rr_last = 0;
+
+// Run p (chosen earlier, without holding its lock) if it is still
+// RUNNABLE and still in queue q. Returns 1 if it ran.
+static int
+run_proc(struct cpu *c, struct proc *p, int q)
+{
+  int ran = 0;
+
+  acquire(&p->lock);
+  if (p->state == RUNNABLE && p->qlevel == q) {
+    p->state = RUNNING;
+    p->qticks = 0;     // new turn, new quantum
+    p->waittime = 0;   // it got the CPU, so its waiting time restarts
+    c->proc = p;
+    swtch(&c->context, &p->context);
+
+    // Don't re-enable interrupts on release.
+    mycpu()->intena = 0;
+
+    c->proc = 0;
+    ran = 1;
+  }
+  release(&p->lock);
+  return ran;
+}
+
+// Queue 1: next RUNNABLE process after the last one that ran (circular).
+static struct proc *
+pick_rr(void)
+{
+  for (int k = 1; k <= NPROC; k++) {
+    int i = (rr_last + k) % NPROC;
+    struct proc *p = &proc[i];
+    int ok;
+
+    acquire(&p->lock);
+    ok = (p->state == RUNNABLE && p->qlevel == 1);
+    release(&p->lock);
+    if (ok) {
+      rr_last = i;
+      return p;
+    }
+  }
+  return 0;
+}
+
+// Queue 2: approximate SJF.
+// Look at RUNNABLE processes in increasing Time Burst order. For each one
+// draw r in 0..99; if r <= confidence it is chosen, else go to the next.
+// The last candidate is chosen regardless of its confidence.
+static struct proc *
+pick_sjf(void)
+{
+  struct proc *cand[NPROC];
+  int bur[NPROC], conf[NPROC];
+  struct proc *p;
+  int n = 0;
+
+  for (p = proc; p < &proc[NPROC]; p++) {
+    acquire(&p->lock);
+    if (p->state == RUNNABLE && p->qlevel == 2) {
+      cand[n] = p;
+      bur[n] = p->burst;
+      conf[n] = p->confidence;
+      n++;
+    }
+    release(&p->lock);
+  }
+  if (n == 0)
+    return 0;
+
+  // insertion sort by burst, ascending (stable: ties keep table order)
+  for (int i = 1; i < n; i++) {
+    struct proc *tp = cand[i];
+    int tb = bur[i], tc = conf[i];
+    int j = i - 1;
+    while (j >= 0 && bur[j] > tb) {
+      cand[j + 1] = cand[j];
+      bur[j + 1] = bur[j];
+      conf[j + 1] = conf[j];
+      j--;
+    }
+    cand[j + 1] = tp;
+    bur[j + 1] = tb;
+    conf[j + 1] = tc;
+  }
+
+  for (int i = 0; i < n; i++) {
+    if (i == n - 1 || lcg_rand() <= conf[i])
+      return cand[i];
+  }
+  return 0;
+}
+
+// Queue 3: FCFS = RUNNABLE process with the smallest queue-entry tick.
+// Ties are broken by position in the process table.
+static struct proc *
+pick_fcfs(void)
+{
+  struct proc *best = 0;
+  struct proc *p;
+  uint64 best_t = 0;
+
+  for (p = proc; p < &proc[NPROC]; p++) {
+    acquire(&p->lock);
+    if (p->state == RUNNABLE && p->qlevel == 3 &&
+        (best == 0 || p->qenter < best_t)) {
+      best = p;
+      best_t = p->qenter;
+    }
+    release(&p->lock);
+  }
+  return best;
+}
+
+// Aging, called once per tick (by CPU 0, from clockintr).
+// A RUNNABLE process in queue 2 or 3 that has waited AGING_LIMIT ticks
+// is promoted one queue up; its waiting time restarts and its queue-entry
+// time is updated (needed by FCFS).
+// waittime is reset to 0 in run_proc() whenever the process gets the CPU.
+void
+age_procs(void)
+{
+  struct proc *p;
+
+  for (p = proc; p < &proc[NPROC]; p++) {
+    acquire(&p->lock);
+    if (p->state == RUNNABLE && p->qlevel > 1) {
+      p->waittime++;
+      if (p->waittime >= AGING_LIMIT) {
+        p->qlevel--;
+        p->qenter = ticks;
+        p->waittime = 0;
+      }
+    }
+    release(&p->lock);
+  }
+}
+
+// Per-CPU process scheduler (MLFQ).
+void
+scheduler(void)
+{
+  struct cpu *c = mycpu();
+  struct proc *p;
+
+  c->proc = 0;
+  for (;;) {
+    // see the comment in the original xv6 scheduler about intr_on/off.
+    intr_on();
+    intr_off();
+
+    int q = 0;
+    if ((p = pick_rr()) != 0)
+      q = 1;
+    else if ((p = pick_sjf()) != 0)
+      q = 2;
+    else if ((p = pick_fcfs()) != 0)
+      q = 3;
+
+    if (q != 0) {
+      run_proc(c, p, q);
+    } else {
+      // nothing to run; stop running on this core until an interrupt.
+      asm volatile("wfi");
+    }
+  }
+}
+#elif defined(CFS)
+
+void
+scheduler(void)
+{
+  uint64 min_vruntime;
+  struct proc *p;
+  struct proc *best;
+  struct cpu *c = mycpu();
+
+  c->proc = 0;
+  for (;;) {
+    intr_on();
+
+    best = 0;
+    min_vruntime = ~0ULL;
+
+    // Find the RUNNABLE process with minimum vruntime.
+    for (p = proc; p < &proc[NPROC]; p++) {
+      acquire(&p->lock);
+
+      if (p->state == RUNNABLE) {
+
+        if (p->vruntime < min_vruntime)
+          min_vruntime = p->vruntime;
+
+        if (best == 0 ||
+            p->vruntime < best->vruntime ||
+            (p->vruntime == best->vruntime && p->pid < best->pid)) {
+          best = p;
+        }
+      }
+
+      release(&p->lock);
+    }
+
+    // Update global minimum virtual runtime.
+    if (min_vruntime != ~0ULL) {
+      acquire(&cfs_lock);
+
+      if (min_vruntime > cfs_min_vruntime)
+        cfs_min_vruntime = min_vruntime;
+
+      release(&cfs_lock);
+    }
+
+    // Run the selected process.
+    if (best != 0) {
+      acquire(&best->lock);
+
+      if (best->state == RUNNABLE) {
+        best->state = RUNNING;
+        c->proc = best;
+
+        swtch(&c->context, &best->context);
+
+        c->proc = 0;
+      }
+
+      release(&best->lock);
+    }
+  }
+}
+#else  // default round robin: the original xv6 scheduler
+
 // Per-CPU process scheduler.
 // Each CPU calls scheduler() after setting itself up.
 // Scheduler never returns.  It loops, doing:
@@ -449,6 +768,7 @@ scheduler(void)
         // to release its lock and then reacquire it
         // before jumping back to us.
         p->state = RUNNING;
+        p->qticks = 0;
         c->proc = p;
         swtch(&c->context, &p->context);
 
@@ -468,6 +788,8 @@ scheduler(void)
     }
   }
 }
+
+#endif
 
 // Switch to scheduler.  Must hold only p->lock
 // and have changed proc->state. Saves and restores
@@ -587,8 +909,17 @@ wakeup(void *chan)
       // If this waiting process has gotten so far as to actually
       // go to sleep, also set it back to RUNNING.
       if (p->state == SLEEPING) {
-        p->state = RUNNABLE;
-      }
+	  p->state = RUNNABLE;
+
+      #if defined(CFS)
+ 	 acquire(&cfs_lock);
+
+ 	 if (p->vruntime < cfs_min_vruntime)
+   	    p->vruntime = cfs_min_vruntime;
+
+ 	 release(&cfs_lock);
+      #endif
+	}
     }
     release(&p->lock);
   }
@@ -698,6 +1029,106 @@ procdump(void)
     else
       state = "???";
     printk("%d %s %s", p->pid, state, p->name);
+#if defined(MLFQ)
+    printk(" q=%d wait=%d", p->qlevel, p->waittime);
+#elif defined(CFS)
+    printk(" nice=%d weight=%d vruntime=%ld",
+           p->nice, p->weight, p->vruntime);
+#endif
     printk("\n");
   }
+}
+
+// Copy info about up to max non-UNUSED processes to user address addr.
+// Returns the number of entries written, or -1 on error.
+int
+kgetprocs(uint64 addr, int max)
+{
+  struct pinfo *tmp;
+  struct proc *p;
+  int n = 0;
+
+  // one page (4096 bytes) holds NPROC * sizeof(struct pinfo) = 64 * 40 bytes
+  tmp = (struct pinfo *)kalloc();
+  if(tmp == 0)
+    return -1;
+
+  acquire(&wait_lock);
+  for(p = proc; p < &proc[NPROC] && n < max; p++){
+    acquire(&p->lock);
+    if(p->state != UNUSED){
+      tmp[n].pid = p->pid;
+      tmp[n].ppid = p->parent ? p->parent->pid : 0;
+      tmp[n].state = p->state;
+      tmp[n].sz = p->sz;
+      tmp[n].qlevel = p->qlevel;
+      tmp[n].waittime = p->waittime;
+      tmp[n].burst = p->burst;
+      tmp[n].confidence = p->confidence;
+      safestrcpy(tmp[n].name, p->name, sizeof(tmp[n].name));
+      n++;
+    }
+    release(&p->lock);
+  }
+  release(&wait_lock);
+
+  // copyout may sleep, so no locks are held here.
+  struct proc *me = myproc();
+  int r = 0;
+  if(n > 0 && copyout(me->pagetable, me->sz, addr, (char *)tmp,
+                      n * sizeof(struct pinfo)) < 0)
+    r = -1;
+
+  kfree(tmp);
+  return r < 0 ? -1 : n;
+}
+
+// Set the Time Burst and Confidence (SJF) of process pid.
+// Returns 0 on success, -1 if the arguments are invalid or pid is not found.
+int
+ksetsjf(int pid, int burst, int confidence)
+{
+  struct proc *p;
+
+  if (burst <= 0 || confidence < 0 || confidence > 100)
+    return -1;
+
+  for (p = proc; p < &proc[NPROC]; p++) {
+    acquire(&p->lock);
+    if (p->state != UNUSED && p->pid == pid) {
+      p->burst = burst;
+      p->confidence = confidence;
+      release(&p->lock);
+      return 0;
+    }
+    release(&p->lock);
+  }
+  return -1;
+}
+int
+ksetnice(int pid, int nice)
+{
+  struct proc *p;
+
+  // Check valid nice range.
+  if (nice < -20 || nice > 19)
+    return -1;
+
+  // Find the process with the given PID.
+  for (p = proc; p < &proc[NPROC]; p++) {
+    acquire(&p->lock);
+
+    if (p->pid == pid && p->state != UNUSED && p->state != ZOMBIE) {
+      p->nice = nice;
+      p->weight = nice_to_weight(nice);
+
+      release(&p->lock);
+      return 0;
+    }
+
+    release(&p->lock);
+  }
+
+  // Process not found.
+  return -1;
 }

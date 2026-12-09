@@ -43,3 +43,6 @@ entry("sbrk");
 entry("pause");
 entry("uptime");
 entry("sync");
+entry("getprocs");
+entry("setsjf");
+entry("setnice");

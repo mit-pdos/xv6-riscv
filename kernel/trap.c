@@ -15,7 +15,7 @@ extern char trampoline[], uservec[];
 void kernelvec();
 
 extern int devintr();
-
+extern struct proc proc[NPROC];
 void
 trapinit(void)
 {
@@ -29,6 +29,80 @@ trapinithart(void)
   w_stvec((uint64)kernelvec);
 }
 
+// Called on every timer interrupt for the process running on this CPU.
+// Returns 1 if the process should give up the CPU.
+#if defined(MLFQ)
+// Called on every timer interrupt for the process running on this CPU.
+// Returns 1 if the process should give up the CPU.
+static int
+rr_tick(struct proc *p)
+{
+  p->qticks++;
+  if(p->qticks >= QUANTUM_RR){
+    p->qticks = 0;
+    return 1;
+  }
+  return 0;
+}
+#endif
+// Decide whether the running process must give up the CPU on a timer tick.
+static int
+should_yield(struct proc *p)
+{
+#if defined(MLFQ)
+  if(p->qlevel == 3)
+    return 0;
+  if(p->qlevel == 2)
+    return 1;
+  return rr_tick(p);
+
+#elif defined(CFS)
+
+  struct proc *q;
+  uint64 total_weight = 0;
+  uint64 slice;
+
+  // Calculate total weight of runnable and running processes.
+  for (q = proc; q < &proc[NPROC]; q++) {
+    acquire(&q->lock);
+
+    if (q->state == RUNNABLE || q->state == RUNNING)
+      total_weight += q->weight;
+
+    release(&q->lock);
+  }
+
+  if (total_weight == 0)
+    return 0;
+
+  acquire(&p->lock);
+
+  // Update virtual runtime.
+  p->vruntime += ((uint64)NICE_0_LOAD * 1024) / p->weight;
+
+  // Count ticks used by this process.
+  p->qticks++;
+
+  // Calculate the process time slice.
+  slice = ((uint64)CFS_L * p->weight) / total_weight;
+
+  if (slice < CFS_MIN_GRAN)
+    slice = CFS_MIN_GRAN;
+
+  // Check whether the time slice has expired.
+  if (p->qticks >= slice) {
+    p->qticks = 0;
+    release(&p->lock);
+    return 1;
+  }
+
+  release(&p->lock);
+  return 0;
+
+#else
+  return 1;
+#endif
+}
 //
 // handle an interrupt, exception, or system call from user space.
 // called from, and returns to, trampoline.S
@@ -82,7 +156,8 @@ usertrap(void)
     kexit(-1);
 
   // give up the CPU if this is a timer interrupt.
-  if (which_dev == 2)
+// give up the CPU if this is a timer interrupt.
+  if (which_dev == 2 && should_yield(p))
     yield();
 
   prepare_return();
@@ -154,7 +229,7 @@ kerneltrap()
   }
 
   // give up the CPU if this is a timer interrupt.
-  if (which_dev == 2 && myproc() != 0)
+  if (which_dev == 2 && myproc() != 0 && should_yield(myproc()))
     yield();
 
   // the yield() may have caused some traps to occur,
@@ -171,6 +246,9 @@ clockintr()
     ticks++;
     wakeup(&ticks);
     release(&tickslock);
+ #if defined(MLFQ)
+    age_procs();
+ #endif
   }
 
   // ask for the next timer interrupt. this also clears
