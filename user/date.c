@@ -8,7 +8,6 @@ leapyear(uint64 year)
   return year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
 }
 
-// xv6 printf has no field widths, so write each zero-padded field here.
 static void
 decimal(char *dst, uint64 value, int width)
 {
@@ -68,8 +67,7 @@ main(void)
     fprintf(2, "date: expected 8 bytes from rtc, got %d\n", n);
     exit(1);
   }
-
-  // Interpret the RTC epoch directly; the guest has no timezone database.
+  
   printdate(ns);
   exit(0);
 }
