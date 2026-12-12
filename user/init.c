@@ -23,6 +23,24 @@ main(void)
   dup(0); // stdout
   dup(0); // stderr
 
+  // create pseudodev files
+  if(open("null", O_RDWR) < 0){
+    mknod("null", PSEUDODEV, 0);
+    open("null", O_RDWR);
+  }
+  if(open("zero", O_RDWR) < 0){
+    mknod("zero", PSEUDODEV, 1);
+    open("zero", O_RDWR);
+  }
+  if(open("nullstat", O_RDWR) < 0){
+    mknod("nullstat", PSEUDODEV, 2);
+    open("nullstat", O_RDWR);
+  }
+  if(open("rtc", O_RDWR) < 0){
+    mknod("rtc", RTC, 0);
+    open("rtc", O_RDWR);
+  }
+
   for (;;) {
     printf("init: starting sh\n");
     pid = fork();
