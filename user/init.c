@@ -2,14 +2,28 @@
 
 #include "kernel/types.h"
 #include "kernel/stat.h"
-#include "kernel/spinlock.h"
-#include "kernel/sleeplock.h"
-#include "kernel/fs.h"
-#include "kernel/file.h"
+#include "kernel/devices.h"
 #include "user/user.h"
 #include "kernel/fcntl.h"
 
 char *argv[] = {"sh", 0};
+
+static void
+make_device(const char *name, short major, short minor)
+{
+  struct stat st;
+
+  if (stat(name, &st) == 0) {
+    if (st.type == T_DEVICE)
+      return;
+    fprintf(2, "init: %s is not a device\n", name);
+    exit(1);
+  }
+  if (mknod(name, major, minor) < 0) {
+    fprintf(2, "init: cannot create %s\n", name);
+    exit(1);
+  }
+}
 
 int
 main(void)
@@ -22,6 +36,11 @@ main(void)
   }
   dup(0); // stdout
   dup(0); // stderr
+
+  make_device("null", PSEUDO, DEV_NULL);
+  make_device("zero", PSEUDO, DEV_ZERO);
+  make_device("nullstat", PSEUDO, DEV_NULLSTAT);
+  make_device("rtc", RTCDEV, 0);
 
   for (;;) {
     printf("init: starting sh\n");

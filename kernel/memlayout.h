@@ -25,6 +25,11 @@
 #define VIRTIO0     0x10001000
 #define VIRTIO0_IRQ 1
 
+// Goldfish RTC registers on QEMU's virt machine.
+#define RTC0 0x101000L
+#define RTC_TIME_LOW  (RTC0 + 0x0)
+#define RTC_TIME_HIGH (RTC0 + 0x4)
+
 // core-local interrupt controller (CLINT)
 #define CLINT_BASE  0x02000000L
 #define CLINT(hart) (CLINT_BASE + (hart) * 4)
@@ -61,3 +66,4 @@
 //   TRAPFRAME (p->trapframe, used by the trampoline)
 //   TRAMPOLINE (the same page as in the kernel)
 #define TRAPFRAME (TRAMPOLINE - PGSIZE)
+
