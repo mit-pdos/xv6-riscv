@@ -53,7 +53,7 @@ For each module: files modified, new syscalls, test program, how it was tested.
 | OS-4 | C | Not started | 0% | |
 | OS-5 | A | completed | 100% | trace, sysinfo, and ps tested |
 | ARCH-1 | A | completed | 100% | FPU parent/child context test passed |
-| ARCH-2 | A | Code added; validation pending | — | ASID allocation, generation tracking, and scoped invalidation |
+| ARCH-2 | A | Completed | 100% | ASID allocation, generation tracking, and scoped invalidation |
 | ARCH-3 | B | Not started | 0% | |
 | ARCH-4 | C | Not started | 0% | |
 | ARCH-5 | C | Not started | 0% | |
