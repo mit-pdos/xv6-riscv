@@ -172,6 +172,10 @@ int             ismapped(pagetable_t, uint64);
 uint64          vmfault(pagetable_t, uint64, uint64, int);
 void            vmprint_recursive(pagetable_t, int);
 
+// shared walker over the pages of a user buffer (used by clearflags/checkflags)
+typedef int   (*bufpage_fn)(pte_t *, void *);
+int             map_buffer_to_pages(uint64, uint64, bufpage_fn, void *);
+
 // plic.c
 void            plicinit(void);
 void            plicinithart(void);
