@@ -24,6 +24,10 @@ struct cpu {
   struct context context; // swtch() here to enter scheduler().
   int noff;               // Depth of push_off() nesting.
   int intena;             // Were interrupts enabled before push_off()?
+  int mlfq_last;
+  // Last ASID generation seen on this hart for each process-table slot.
+  // This is hart-local because each hart has its own TLB.
+  uint64 asid_generation[NPROC];
 };
 
 extern struct cpu cpus[NCPU];
@@ -76,6 +80,13 @@ struct trapframe {
   /* 280 */ uint64 t6;
 };
 
+// Saved user floating-point register state (RISC-V F/D extensions).
+// Each F register is stored as a 64-bit value; fcsr is 32 bits.
+struct fpu_context {
+  uint64 f[32];
+  uint32 fcsr;
+};
+
 enum procstate { UNUSED, USED, SLEEPING, RUNNABLE, RUNNING, ZOMBIE };
 
 // Per-process state
@@ -88,6 +99,8 @@ struct proc {
   int killed;           // If non-zero, have been killed
   int xstate;           // Exit status to be returned to parent's wait
   int pid;              // Process ID
+  uint asid;             // Hardware address-space identifier (slot based)
+  uint64 asid_generation; // Changes whenever this process slot is reused
 
   // wait_lock must be held when using this:
   struct proc *parent; // Parent process
@@ -98,7 +111,18 @@ struct proc {
   pagetable_t pagetable;       // User page table
   struct trapframe *trapframe; // data page for trampoline.S
   struct context context;      // swtch() here to run process
+  struct fpu_context fpu;      // User FPU registers, private to this process
   struct file *ofile[NOFILE];  // Open files
   struct inode *cwd;           // Current directory
   char name[16];               // Process name (debugging)
+// MLFQ scheduling information
+int queue_level;
+int slice_ticks;
+int total_cpu_ticks;
+
+// Nice value
+int nice_value;
+
+// OS-5: bitmask of system calls selected for tracing.
+int trace_mask;
 };

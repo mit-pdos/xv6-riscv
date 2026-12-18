@@ -14,6 +14,7 @@ OBJS = \
   $K/vm.o \
   $K/proc.o \
   $K/swtch.o \
+  $K/fpu.o \
   $K/trampoline.o \
   $K/trap.o \
   $K/syscall.o \
@@ -120,6 +121,10 @@ $U/_forktest: $U/forktest.o $(ULIB)
 	# in order to be able to max out the proc table.
 	$(LD) $(LDFLAGS) -N -e main -Ttext 0 -o $U/_forktest $U/forktest.o $U/ulib.o $U/usys.o
 	$(OBJDUMP) -S $U/_forktest > $U/forktest.asm
+$U/_fputest: $U/fputest.o $U/fputest_asm.o $(ULIB)
+	$(LD) $(LDFLAGS) -T $U/user.ld -o $@ $^
+	$(OBJDUMP) -S $@ > $U/fputest.asm
+	$(OBJDUMP) -t $@ | sed '1,/SYMBOL TABLE/d; s/ .* / /; /^$$/d' > $U/fputest.sym
 
 mkfs/mkfs: mkfs/mkfs.c $K/fs.h $K/param.h
 	gcc -Wno-unknown-attributes -I. -o mkfs/mkfs mkfs/mkfs.c
@@ -151,7 +156,12 @@ UPROGS=\
 	$U/_forphan\
 	$U/_dorphan\
 	$U/_sync\
-
+	$U/_mlfqtest\
+	$U/_trace\
+	$U/_sysinfo\
+	$U/_ps\
+	$U/_fputest\
+	$U/_asidtest
 fs.img: mkfs/mkfs README $(UPROGS)
 	mkfs/mkfs fs.img README $(UPROGS)
 
@@ -183,6 +193,17 @@ QEMUOPTS += -device virtio-blk-device,drive=x0,bus=virtio-mmio-bus.0
 qemu: check-qemu-version $K/kernel fs.img
 	$(QEMU) $(QEMUOPTS)
 
+# Headless QEMU with the xv6 UART exposed over a local TCP socket.
+# The Tkinter dashboard connects to this serial endpoint.
+QEMU_GUI_OPTS = -machine virt -bios none -kernel $K/kernel -m 128M -smp $(CPUS) -display none
+QEMU_GUI_OPTS += -serial tcp:127.0.0.1:5555,server,nowait -monitor none
+QEMU_GUI_OPTS += -global virtio-mmio.force-legacy=false
+QEMU_GUI_OPTS += -drive file=fs.img,if=none,format=raw,id=x0
+QEMU_GUI_OPTS += -device virtio-blk-device,drive=x0,bus=virtio-mmio-bus.0
+
+qemu-gui: check-qemu-version $K/kernel fs.img
+	$(QEMU) $(QEMU_GUI_OPTS)
+
 .gdbinit: .gdbinit.tmpl-riscv
 	sed "s/:1234/:$(GDBPORT)/" < $^ > $@
 
@@ -203,3 +224,4 @@ check-qemu-version:
 .PHONY: fmt
 fmt:
 	clang-format -i $(wildcard kernel/*.[ch] user/*.[ch] mkfs/*.c)
+\n.PHONY: qemu-gui\n

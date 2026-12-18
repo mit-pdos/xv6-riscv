@@ -5,6 +5,7 @@
 #include "spinlock.h"
 #include "proc.h"
 #include "defs.h"
+#include "procinfo.h"
 
 struct cpu cpus[NCPU];
 
@@ -14,6 +15,9 @@ struct proc *initproc;
 
 int nextpid = 1;
 struct spinlock pid_lock;
+static struct spinlock asid_lock;
+static uint64 next_asid_generation = 1;
+static int mlfq_debug_events;
 
 extern void forkret(void);
 static void freeproc(struct proc *p);
@@ -51,6 +55,7 @@ procinit(void)
 
   initlock(&pid_lock, "nextpid");
   initlock(&wait_lock, "wait_lock");
+  initlock(&asid_lock, "asid_generation");
   for (p = proc; p < &proc[NPROC]; p++) {
     initlock(&p->lock, "proc");
     p->state = UNUSED;
@@ -89,6 +94,21 @@ myproc(void)
   return p;
 }
 
+// Return the effective MLFQ queue after applying the nice value.
+static int
+effective_queue(struct proc *p)
+{
+  int q = p->queue_level + p->nice_value;
+
+  if (q < Q0)
+    q = Q0;
+
+  if (q > Q2)
+    q = Q2;
+
+  return q;
+}
+
 int
 allocpid()
 {
@@ -123,7 +143,17 @@ allocproc(void)
 
 found:
   p->pid = allocpid();
+  p->asid = (uint)(p - proc) + 1;
+  acquire(&asid_lock);
+  p->asid_generation = next_asid_generation++;
+  release(&asid_lock);
   p->state = USED;
+  p->queue_level = Q0;
+  p->slice_ticks = 0;
+  p->total_cpu_ticks = 0;
+  p->nice_value = 0;
+  p->trace_mask = 0;
+  memset(&p->fpu, 0, sizeof(p->fpu));
 
   // Allocate a trapframe page.
   if ((p->trapframe = (struct trapframe *)kalloc()) == 0) {
@@ -163,13 +193,94 @@ freeproc(struct proc *p)
   p->pagetable = 0;
   p->sz = 0;
   p->pid = 0;
+  p->asid = 0;
+  p->asid_generation = 0;
   p->name[0] = 0;
   p->chan = 0;
   p->killed = 0;
   p->xstate = 0;
+
+  // Reset MLFQ information before this process slot is reused.
+  p->queue_level = Q0;
+  p->slice_ticks = 0;
+  p->total_cpu_ticks = 0;
+  p->nice_value = 0;
+  p->trace_mask = 0;
+  memset(&p->fpu, 0, sizeof(p->fpu));
+
   p->state = UNUSED;
 }
 
+// Account one CPU timer tick for a running process.
+void
+mlfq_account_tick(struct proc *p)
+{
+  if (p == 0)
+    return;
+
+  acquire(&p->lock);
+
+  if (p->state == RUNNING) {
+    p->slice_ticks++;
+    p->total_cpu_ticks++;
+
+    // Demote Q0 process to Q1.
+    if (p->queue_level == Q0 &&
+        p->slice_ticks >= Q0_TIME) {
+      p->queue_level = Q1;
+      p->slice_ticks = 0;
+      if (strncmp(p->name, "mlfqtest", 8) == 0 && mlfq_debug_events < 200) {
+        printk("[MLFQ] pid=%d name=%s event=demote queue=Q1 nice=%d total_ticks=%d\n",
+               p->pid, p->name, p->nice_value, p->total_cpu_ticks);
+        mlfq_debug_events++;
+      }
+    }
+
+    // Demote Q1 process to Q2.
+    else if (p->queue_level == Q1 &&
+             p->slice_ticks >= Q1_TIME) {
+      p->queue_level = Q2;
+      p->slice_ticks = 0;
+      if (strncmp(p->name, "mlfqtest", 8) == 0 && mlfq_debug_events < 200) {
+        printk("[MLFQ] pid=%d name=%s event=demote queue=Q2 nice=%d total_ticks=%d\n",
+               p->pid, p->name, p->nice_value, p->total_cpu_ticks);
+        mlfq_debug_events++;
+      }
+    }
+
+    // Q2 remains in Q2.
+    else if (p->queue_level == Q2 &&
+             p->slice_ticks >= Q2_TIME) {
+      p->slice_ticks = 0;
+    }
+  }
+
+  release(&p->lock);
+}
+
+// Move all active processes back to the highest queue.
+void
+mlfq_boost(void)
+{
+  struct proc *p;
+
+  if (mlfq_debug_events < 3) {
+    printk("[MLFQ] event=priority-boost\n");
+    mlfq_debug_events++;
+  }
+
+  for (p = proc; p < &proc[NPROC]; p++) {
+    acquire(&p->lock);
+
+    if (p->state != UNUSED &&
+        p->state != ZOMBIE) {
+      p->queue_level = Q0;
+      p->slice_ticks = 0;
+    }
+
+    release(&p->lock);
+  }
+}
 // Create a user page table for a given process, with no user memory,
 // but with trampoline and trapframe pages.
 pagetable_t
@@ -250,6 +361,7 @@ growproc(int n)
     sz = uvmdealloc(p->pagetable, sz, sz + n);
   }
   p->sz = sz;
+  proc_asid_invalidate(p);
   return 0;
 }
 
@@ -274,6 +386,12 @@ kfork(void)
     return -1;
   }
   np->sz = p->sz;
+  np->queue_level = Q0;
+  np->slice_ticks = 0;
+  np->total_cpu_ticks = 0;
+  np->nice_value = p->nice_value;
+  np->trace_mask = p->trace_mask;
+  np->fpu = p->fpu;
 
   // copy saved user registers.
   *(np->trapframe) = *(p->trapframe);
@@ -418,13 +536,10 @@ kwait(uint64 addr)
   }
 }
 
-// Per-CPU process scheduler.
+// Per-CPU MLFQ process scheduler.
 // Each CPU calls scheduler() after setting itself up.
-// Scheduler never returns.  It loops, doing:
-//  - choose a process to run.
-//  - swtch to start running that process.
-//  - eventually that process transfers control
-//    via swtch back to the scheduler.
+// Scheduler never returns. It repeatedly selects a runnable process
+// from the highest effective-priority queue and switches to it.
 void
 scheduler(void)
 {
@@ -432,38 +547,61 @@ scheduler(void)
   struct cpu *c = mycpu();
 
   c->proc = 0;
+  c->mlfq_last = NPROC - 1;
+
   for (;;) {
-    // The most recent process to run may have had interrupts
-    // turned off; enable them to avoid a deadlock if all
-    // processes are waiting. Then turn them back off
-    // to avoid a possible race between an interrupt
-    // and wfi.
     intr_on();
     intr_off();
 
-    int found = 0;
-    for (p = proc; p < &proc[NPROC]; p++) {
+    int best_priority = Q2 + 1;
+    int best_index = -1;
+
+    // Find the highest-priority runnable process.
+    // Start after the last selected process for round-robin.
+    for (int i = 1; i <= NPROC; i++) {
+      int index = (c->mlfq_last + i) % NPROC;
+
+      p = &proc[index];
+
       acquire(&p->lock);
+
       if (p->state == RUNNABLE) {
-        // Switch to chosen process.  It is the process's job
-        // to release its lock and then reacquire it
-        // before jumping back to us.
-        p->state = RUNNING;
-        c->proc = p;
-        swtch(&c->context, &p->context);
+        int priority = effective_queue(p);
 
-        // Don't re-enable interrupts on release.
-        mycpu()->intena = 0;
-
-        // Process is done running for now.
-        // It should have changed its p->state before coming back.
-        c->proc = 0;
-        found = 1;
+        if (priority < best_priority) {
+          best_priority = priority;
+          best_index = index;
+        }
       }
+
       release(&p->lock);
     }
-    if (found == 0) {
-      // nothing to run; stop running on this core until an interrupt.
+
+    if (best_index >= 0) {
+      p = &proc[best_index];
+
+      acquire(&p->lock);
+
+      // Another CPU may have selected this process.
+      if (p->state == RUNNABLE) {
+        p->state = RUNNING;
+        c->proc = p;
+        c->mlfq_last = best_index;
+        if (strncmp(p->name, "mlfqtest", 8) == 0 && mlfq_debug_events < 200) {
+          printk("[MLFQ] pid=%d name=%s event=dispatch queue=Q%d nice=%d total_ticks=%d\n",
+                 p->pid, p->name, effective_queue(p), p->nice_value,
+                 p->total_cpu_ticks);
+          mlfq_debug_events++;
+        }
+
+        swtch(&c->context, &p->context);
+
+        mycpu()->intena = 0;
+        c->proc = 0;
+      }
+
+      release(&p->lock);
+    } else {
       asm volatile("wfi");
     }
   }
@@ -507,6 +645,51 @@ yield(void)
   release(&p->lock);
 }
 
+// Mark this process's address space as changed. Every hart notices the
+// new generation and performs a local ASID-scoped fence before next use.
+void
+proc_asid_invalidate(struct proc *p)
+{
+  acquire(&asid_lock);
+  p->asid_generation = next_asid_generation++;
+  release(&asid_lock);
+}
+
+// Build the user satp value. Each process-table slot owns one ASID.
+// The generation changes whenever a slot is reused. Since TLBs are local
+// to harts, each hart remembers the last generation it used for each slot
+// and invalidates that ASID locally before using a new address space.
+uint64
+proc_satp(struct proc *p)
+{
+  uint slot = (uint)(p - proc);
+  struct cpu *c = mycpu();
+
+  if (!asid_supported())
+    return MAKE_SATP(p->pagetable);
+
+  if (c->asid_generation[slot] != p->asid_generation) {
+    sfence_vma_asid(p->asid);
+    c->asid_generation[slot] = p->asid_generation;
+   static int asid_test_events = 0;
+
+    if (strncmp(p->name, "asidtest", 8) == 0 &&
+        asid_test_events < 10) {
+      printk("[ASID TEST] PID=%d ASID=%d GENERATION=%ld\n",
+             p->pid, p->asid, p->asid_generation);
+      asid_test_events++;
+    }
+   static int asid_debug_events = 0;
+    if (asid_debug_events < 5) {
+      printk("[ASID] pid=%d asid=%d generation=%ld action=local-flush\n",
+             p->pid, p->asid, p->asid_generation);
+      asid_debug_events++;
+    }
+  }
+
+  return MAKE_SATP_ASID(p->pagetable, p->asid);
+}
+
 // A fork child's very first scheduling by scheduler()
 // will swtch to forkret.
 void
@@ -537,7 +720,7 @@ forkret(void)
 
   // return to user space, mimicing usertrap()'s return.
   prepare_return();
-  uint64 satp = MAKE_SATP(p->pagetable);
+  uint64 satp = proc_satp(p);
   uint64 trampoline_userret = TRAMPOLINE + (userret - trampoline);
   ((void (*)(uint64))trampoline_userret)(satp);
 }
@@ -556,8 +739,8 @@ sleep_prepare(void *chan)
 }
 
 // Put the thread to sleep.  Assumes sleep_prepare() was called before.
-// If the channel registered by sleep_prepare() has been woken up in
-// the meantime, do not go to sleep, and instead return immediately.
+// If the channel registered by sleep_prepare() has been woken up in the
+// meantime, do not go to sleep, and instead return immediately.
 void
 sleep(void)
 {
@@ -697,7 +880,55 @@ procdump(void)
       state = states[p->state];
     else
       state = "???";
-    printk("%d %s %s", p->pid, state, p->name);
-    printk("\n");
+
+    printk("PID=%d STATE=%s NAME=%s Q=%d NICE=%d CPU=%d SLICE=%d\n",
+           p->pid,
+           state,
+           p->name,
+           p->queue_level,
+           p->nice_value,
+           p->total_cpu_ticks,
+           p->slice_ticks);
   }
+}
+
+
+// Return the number of processes that are allocated (not UNUSED).
+int
+kproc_count(void)
+{
+  struct proc *p;
+  int count = 0;
+
+  for (p = proc; p < &proc[NPROC]; p++) {
+    acquire(&p->lock);
+    if (p->state != UNUSED)
+      count++;
+    release(&p->lock);
+  }
+  return count;
+}
+
+// Copy a stable snapshot of process information into a kernel buffer.
+// The caller copies this buffer to user space after all locks are released.
+int
+proc_snapshot(struct procinfo *out, int max)
+{
+  struct proc *p;
+  int count = 0;
+
+  if (max < 0)
+    return -1;
+
+  for (p = proc; p < &proc[NPROC] && count < max; p++) {
+    acquire(&p->lock);
+    if (p->state != UNUSED) {
+      out[count].pid = p->pid;
+      out[count].state = p->state;
+      safestrcpy(out[count].name, p->name, sizeof(out[count].name));
+      count++;
+    }
+    release(&p->lock);
+  }
+  return count;
 }

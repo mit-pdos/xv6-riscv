@@ -43,3 +43,8 @@ entry("sbrk");
 entry("pause");
 entry("uptime");
 entry("sync");
+entry("setnice");
+entry("getpinfo");
+entry("trace");
+entry("sysinfo");
+entry("getprocs");

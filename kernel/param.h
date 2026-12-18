@@ -12,3 +12,13 @@
 #define FSSIZE      2000              // size of file system in blocks
 #define MAXPATH     128               // maximum file path name
 #define USERSTACK   1                 // user stack pages
+// MLFQ configuration
+#define Q0 0
+#define Q1 1
+#define Q2 2
+
+#define Q0_TIME 2
+#define Q1_TIME 4
+#define Q2_TIME 8
+
+#define MLFQ_BOOST_INTERVAL 100

@@ -103,7 +103,11 @@ extern uint64 sys_link(void);
 extern uint64 sys_mkdir(void);
 extern uint64 sys_close(void);
 extern uint64 sys_sync(void);
-
+extern uint64 sys_setnice(void);
+extern uint64 sys_getpinfo(void);
+extern uint64 sys_trace(void);
+extern uint64 sys_sysinfo(void);
+extern uint64 sys_getprocs(void);
 // An array mapping syscall numbers from syscall.h
 // to the function that handles the system call.
 static uint64 (*syscalls[])(void) = {
@@ -130,7 +134,25 @@ static uint64 (*syscalls[])(void) = {
   [SYS_mkdir]   = sys_mkdir,
   [SYS_close]   = sys_close,
   [SYS_sync]    = sys_sync,
+[SYS_setnice] = sys_setnice,
+[SYS_getpinfo] = sys_getpinfo,
+  [SYS_trace]    = sys_trace,
+  [SYS_sysinfo]  = sys_sysinfo,
+  [SYS_getprocs] = sys_getprocs,
   // clang-format on
+};
+
+static char *syscall_names[] = {
+  [SYS_fork] = "fork", [SYS_exit] = "exit", [SYS_wait] = "wait",
+  [SYS_pipe] = "pipe", [SYS_read] = "read", [SYS_kill] = "kill",
+  [SYS_exec] = "exec", [SYS_fstat] = "fstat", [SYS_chdir] = "chdir",
+  [SYS_dup] = "dup", [SYS_getpid] = "getpid", [SYS_sbrk] = "sbrk",
+  [SYS_pause] = "pause", [SYS_uptime] = "uptime", [SYS_open] = "open",
+  [SYS_write] = "write", [SYS_mknod] = "mknod", [SYS_unlink] = "unlink",
+  [SYS_link] = "link", [SYS_mkdir] = "mkdir", [SYS_close] = "close",
+  [SYS_sync] = "sync", [SYS_setnice] = "setnice",
+  [SYS_getpinfo] = "getpinfo", [SYS_trace] = "trace",
+  [SYS_sysinfo] = "sysinfo", [SYS_getprocs] = "getprocs",
 };
 
 void
@@ -144,6 +166,12 @@ syscall(void)
     // Use num to lookup the system call function for num, call it,
     // and store its return value in p->trapframe->a0
     p->trapframe->a0 = syscalls[num]();
+    if (num < 32 && (p->trace_mask & (1U << num))) {
+      char *name = (num < NELEM(syscall_names)) ? syscall_names[num] : 0;
+      if (name)
+        printk("%d: syscall %s -> %d\n", p->pid, name,
+               (int)p->trapframe->a0);
+    }
   } else {
     printk("%d %s: unknown sys call %d\n", p->pid, p->name, num);
     p->trapframe->a0 = -1;

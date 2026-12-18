@@ -2,6 +2,7 @@
 struct buf;
 struct context;
 struct file;
+struct fpu_context;
 struct inode;
 struct pipe;
 struct proc;
@@ -59,6 +60,7 @@ void            ireclaim(int);
 // kalloc.c
 void*           kalloc(void);
 void            kfree(void *);
+uint64          kfreemem(void);
 void            kinit(void);
 
 // log.c
@@ -94,6 +96,8 @@ struct proc*    myproc();
 void            procinit(void);
 void            scheduler(void) __attribute__((noreturn));
 void            sched(void);
+void            mlfq_account_tick(struct proc *);
+void            mlfq_boost(void);
 void            sleep_prepare(void*);
 void            sleep(void);
 void            userinit(void);
@@ -103,6 +107,9 @@ void            yield(void);
 int             either_copyout(int user_dst, uint64 dst, void *src, uint64 len);
 int             either_copyin(void *dst, int user_src, uint64 src, uint64 len);
 void            procdump(void);
+int             kproc_count(void);
+struct procinfo;
+int             proc_snapshot(struct procinfo *, int);
 
 // swtch.S
 void            swtch(struct context*, struct context*);
@@ -138,12 +145,18 @@ int             fetchstr(uint64, char*, int);
 int             fetchaddr(uint64, uint64*);
 void            syscall();
 
+// fpu.S
+void            fpu_save(struct fpu_context *);
+void            fpu_restore(struct fpu_context *);
 // trap.c
 extern uint     ticks;
 void            trapinit(void);
 void            trapinithart(void);
 extern struct spinlock tickslock;
 void            prepare_return(void);
+int             asid_supported(void);
+uint64          proc_satp(struct proc *);
+void            proc_asid_invalidate(struct proc *);
 
 // uart.c
 void            uartinit(void);
