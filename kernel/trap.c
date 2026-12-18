@@ -55,7 +55,9 @@ usertrap(void)
 
   // Demo-only diagnostics: show the saved context for fputest.
   // F0/F10 are raw 64-bit register contents; FCSR is the FP status/control.
-if (strncmp(p->name, "fputest", 7) == 0 && fpu_debug_count < 8) {
+if (strncmp(p->name, "fputest", 7) == 0 &&
+    (p->fpu.f[0] != 0 || p->fpu.f[10] != 0) &&
+    fpu_debug_count < 32) {
     printk("[FPU SAVE] pid=%d name=%s F0=0x%lx F10=0x%lx FCSR=0x%x\n",
            p->pid, p->name, p->fpu.f[0], p->fpu.f[10], p->fpu.fcsr);
       fpu_debug_count++;
@@ -106,7 +108,7 @@ if (which_dev == 2) {
   prepare_return();
 
   // the user page table to switch to, for trampoline.S
-  uint64 satp = MAKE_SATP(p->pagetable);
+  uint64 satp = proc_satp(p);
 
   // return to trampoline.S; satp value in a0.
   return satp;
@@ -130,7 +132,9 @@ prepare_return(void)
   w_sstatus((r_sstatus() & ~SSTATUS_FS_MASK) | SSTATUS_FS_DIRTY);
 
   // Show the values about to be restored to the hardware FPU registers.
-if (strncmp(p->name, "fputest", 7) == 0 && fpu_debug_count < 8) {
+if (strncmp(p->name, "fputest", 7) == 0 &&
+    (p->fpu.f[0] != 0 || p->fpu.f[10] != 0) &&
+    fpu_debug_count < 32) {
     printk("[FPU RESTORE] pid=%d name=%s F0=0x%lx F10=0x%lx FCSR=0x%x\n",
            p->pid, p->name, p->fpu.f[0], p->fpu.f[10], p->fpu.fcsr);
     fpu_debug_count++;

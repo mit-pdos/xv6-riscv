@@ -251,7 +251,12 @@ w_pmpaddr0(uint64 x)
 // use riscv's sv39 page table scheme.
 #define SATP_SV39 (8L << 60)
 
+#define SATP_ASID_SHIFT 44
+#define SATP_ASID_MASK  (0xFFFFUL << SATP_ASID_SHIFT)
 #define MAKE_SATP(pagetable) (SATP_SV39 | (((uint64)pagetable) >> 12))
+#define MAKE_SATP_ASID(pagetable, asid) \
+  (SATP_SV39 | ((((uint64)(asid)) & 0xFFFFUL) << SATP_ASID_SHIFT) | \
+   (((uint64)pagetable) >> 12))
 
 // supervisor address translation and protection;
 // holds the address of the page table.
@@ -369,8 +374,15 @@ r_ra()
 static inline void
 sfence_vma()
 {
-  // the zero, zero means flush all TLB entries.
+  // The zero, zero operands invalidate all address translations.
   asm volatile("sfence.vma zero, zero" ::: "memory");
+}
+
+// Invalidate translations belonging to one address-space identifier.
+static inline void
+sfence_vma_asid(uint64 asid)
+{
+  asm volatile("sfence.vma zero, %0" : : "r"(asid) : "memory");
 }
 
 // fence for memory-mapped IO

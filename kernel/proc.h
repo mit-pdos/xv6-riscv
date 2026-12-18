@@ -25,6 +25,9 @@ struct cpu {
   int noff;               // Depth of push_off() nesting.
   int intena;             // Were interrupts enabled before push_off()?
   int mlfq_last;
+  // Last ASID generation seen on this hart for each process-table slot.
+  // This is hart-local because each hart has its own TLB.
+  uint64 asid_generation[NPROC];
 };
 
 extern struct cpu cpus[NCPU];
@@ -96,6 +99,8 @@ struct proc {
   int killed;           // If non-zero, have been killed
   int xstate;           // Exit status to be returned to parent's wait
   int pid;              // Process ID
+  uint asid;             // Hardware address-space identifier (slot based)
+  uint64 asid_generation; // Changes whenever this process slot is reused
 
   // wait_lock must be held when using this:
   struct proc *parent; // Parent process

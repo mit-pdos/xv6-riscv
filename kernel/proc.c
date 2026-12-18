@@ -15,6 +15,9 @@ struct proc *initproc;
 
 int nextpid = 1;
 struct spinlock pid_lock;
+static struct spinlock asid_lock;
+static uint64 next_asid_generation = 1;
+static int mlfq_debug_events;
 
 extern void forkret(void);
 static void freeproc(struct proc *p);
@@ -52,6 +55,7 @@ procinit(void)
 
   initlock(&pid_lock, "nextpid");
   initlock(&wait_lock, "wait_lock");
+  initlock(&asid_lock, "asid_generation");
   for (p = proc; p < &proc[NPROC]; p++) {
     initlock(&p->lock, "proc");
     p->state = UNUSED;
@@ -139,6 +143,10 @@ allocproc(void)
 
 found:
   p->pid = allocpid();
+  p->asid = (uint)(p - proc) + 1;
+  acquire(&asid_lock);
+  p->asid_generation = next_asid_generation++;
+  release(&asid_lock);
   p->state = USED;
   p->queue_level = Q0;
   p->slice_ticks = 0;
@@ -185,6 +193,8 @@ freeproc(struct proc *p)
   p->pagetable = 0;
   p->sz = 0;
   p->pid = 0;
+  p->asid = 0;
+  p->asid_generation = 0;
   p->name[0] = 0;
   p->chan = 0;
   p->killed = 0;
@@ -219,6 +229,11 @@ mlfq_account_tick(struct proc *p)
         p->slice_ticks >= Q0_TIME) {
       p->queue_level = Q1;
       p->slice_ticks = 0;
+      if (strncmp(p->name, "mlfqtest", 8) == 0 && mlfq_debug_events < 200) {
+        printk("[MLFQ] pid=%d name=%s event=demote queue=Q1 nice=%d total_ticks=%d\n",
+               p->pid, p->name, p->nice_value, p->total_cpu_ticks);
+        mlfq_debug_events++;
+      }
     }
 
     // Demote Q1 process to Q2.
@@ -226,6 +241,11 @@ mlfq_account_tick(struct proc *p)
              p->slice_ticks >= Q1_TIME) {
       p->queue_level = Q2;
       p->slice_ticks = 0;
+      if (strncmp(p->name, "mlfqtest", 8) == 0 && mlfq_debug_events < 200) {
+        printk("[MLFQ] pid=%d name=%s event=demote queue=Q2 nice=%d total_ticks=%d\n",
+               p->pid, p->name, p->nice_value, p->total_cpu_ticks);
+        mlfq_debug_events++;
+      }
     }
 
     // Q2 remains in Q2.
@@ -244,6 +264,11 @@ mlfq_boost(void)
 {
   struct proc *p;
 
+  if (mlfq_debug_events < 3) {
+    printk("[MLFQ] event=priority-boost\n");
+    mlfq_debug_events++;
+  }
+
   for (p = proc; p < &proc[NPROC]; p++) {
     acquire(&p->lock);
 
@@ -256,7 +281,6 @@ mlfq_boost(void)
     release(&p->lock);
   }
 }
-
 // Create a user page table for a given process, with no user memory,
 // but with trampoline and trapframe pages.
 pagetable_t
@@ -337,6 +361,7 @@ growproc(int n)
     sz = uvmdealloc(p->pagetable, sz, sz + n);
   }
   p->sz = sz;
+  proc_asid_invalidate(p);
   return 0;
 }
 
@@ -562,6 +587,12 @@ scheduler(void)
         p->state = RUNNING;
         c->proc = p;
         c->mlfq_last = best_index;
+        if (strncmp(p->name, "mlfqtest", 8) == 0 && mlfq_debug_events < 200) {
+          printk("[MLFQ] pid=%d name=%s event=dispatch queue=Q%d nice=%d total_ticks=%d\n",
+                 p->pid, p->name, effective_queue(p), p->nice_value,
+                 p->total_cpu_ticks);
+          mlfq_debug_events++;
+        }
 
         swtch(&c->context, &p->context);
 
@@ -614,6 +645,51 @@ yield(void)
   release(&p->lock);
 }
 
+// Mark this process's address space as changed. Every hart notices the
+// new generation and performs a local ASID-scoped fence before next use.
+void
+proc_asid_invalidate(struct proc *p)
+{
+  acquire(&asid_lock);
+  p->asid_generation = next_asid_generation++;
+  release(&asid_lock);
+}
+
+// Build the user satp value. Each process-table slot owns one ASID.
+// The generation changes whenever a slot is reused. Since TLBs are local
+// to harts, each hart remembers the last generation it used for each slot
+// and invalidates that ASID locally before using a new address space.
+uint64
+proc_satp(struct proc *p)
+{
+  uint slot = (uint)(p - proc);
+  struct cpu *c = mycpu();
+
+  if (!asid_supported())
+    return MAKE_SATP(p->pagetable);
+
+  if (c->asid_generation[slot] != p->asid_generation) {
+    sfence_vma_asid(p->asid);
+    c->asid_generation[slot] = p->asid_generation;
+   static int asid_test_events = 0;
+
+    if (strncmp(p->name, "asidtest", 8) == 0 &&
+        asid_test_events < 10) {
+      printk("[ASID TEST] PID=%d ASID=%d GENERATION=%ld\n",
+             p->pid, p->asid, p->asid_generation);
+      asid_test_events++;
+    }
+   static int asid_debug_events = 0;
+    if (asid_debug_events < 5) {
+      printk("[ASID] pid=%d asid=%d generation=%ld action=local-flush\n",
+             p->pid, p->asid, p->asid_generation);
+      asid_debug_events++;
+    }
+  }
+
+  return MAKE_SATP_ASID(p->pagetable, p->asid);
+}
+
 // A fork child's very first scheduling by scheduler()
 // will swtch to forkret.
 void
@@ -644,7 +720,7 @@ forkret(void)
 
   // return to user space, mimicing usertrap()'s return.
   prepare_return();
-  uint64 satp = MAKE_SATP(p->pagetable);
+  uint64 satp = proc_satp(p);
   uint64 trampoline_userret = TRAMPOLINE + (userret - trampoline);
   ((void (*)(uint64))trampoline_userret)(satp);
 }

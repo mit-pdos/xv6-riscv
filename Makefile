@@ -159,7 +159,8 @@ UPROGS=\
 	$U/_trace\
 	$U/_sysinfo\
 	$U/_ps\
-	$U/_fputest
+	$U/_fputest\
+	$U/_asidtest
 fs.img: mkfs/mkfs README $(UPROGS)
 	mkfs/mkfs fs.img README $(UPROGS)
 
@@ -191,6 +192,17 @@ QEMUOPTS += -device virtio-blk-device,drive=x0,bus=virtio-mmio-bus.0
 qemu: check-qemu-version $K/kernel fs.img
 	$(QEMU) $(QEMUOPTS)
 
+# Headless QEMU with the xv6 UART exposed over a local TCP socket.
+# The Tkinter dashboard connects to this serial endpoint.
+QEMU_GUI_OPTS = -machine virt -bios none -kernel $K/kernel -m 128M -smp $(CPUS) -display none
+QEMU_GUI_OPTS += -serial tcp:127.0.0.1:5555,server,nowait -monitor none
+QEMU_GUI_OPTS += -global virtio-mmio.force-legacy=false
+QEMU_GUI_OPTS += -drive file=fs.img,if=none,format=raw,id=x0
+QEMU_GUI_OPTS += -device virtio-blk-device,drive=x0,bus=virtio-mmio-bus.0
+
+qemu-gui: check-qemu-version $K/kernel fs.img
+	$(QEMU) $(QEMU_GUI_OPTS)
+
 .gdbinit: .gdbinit.tmpl-riscv
 	sed "s/:1234/:$(GDBPORT)/" < $^ > $@
 
@@ -211,3 +223,4 @@ check-qemu-version:
 .PHONY: fmt
 fmt:
 	clang-format -i $(wildcard kernel/*.[ch] user/*.[ch] mkfs/*.c)
+\n.PHONY: qemu-gui\n

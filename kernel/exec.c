@@ -133,6 +133,7 @@ kexec(char *path, char **argv)
   oldpagetable = p->pagetable;
   p->pagetable = pagetable;
   p->sz = sz;
+  proc_asid_invalidate(p);
   p->trapframe->epc = elf.entry; // initial program counter = ulib.c:start()
   p->trapframe->sp = sp;         // initial stack pointer
   memset(&p->fpu, 0, sizeof(p->fpu)); // New program starts with clean FP state.

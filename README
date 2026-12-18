@@ -26,7 +26,7 @@ multicore). Every module has a user-level test program and measured results.
 | # | Module | Description | Owner | Difficulty |
 |---|--------|-------------|-------|------------|
 | ARCH-1 | FPU context switching | Save/restore FPU registers across process switches | A | Medium-Hard |
-| ARCH-2 | Sv39 page table viewer | Dump 3-level page tables with PTE flags | B | Medium |
+| ARCH-2 | ASID-based TLB management | Per-process ASIDs and scoped TLB invalidation | A | Medium-Hard |
 | ARCH-3 | Superpages (2 MB) | Level-1 leaf PTEs to cut TLB pressure | B | Hard |
 | ARCH-4 | Cache simulator | Configurable cache, hit/miss statistics | C | Hard |
 | ARCH-5 | CPU affinity + per-CPU stats | Pin processes to harts, per-hart counters | C | Medium-Hard |
@@ -47,13 +47,13 @@ For each module: files modified, new syscalls, test program, how it was tested.
 
 | Module | Owner | Status | Progress | Notes |
 |--------|-------|--------|----------|-------|
-| OS-1 | A | completed | 100% | |
+| OS-1 | A | completed | 100% | MLFQ + nice tested |
 | OS-2 | B | Not started | 0% | |
 | OS-3 | B | Not started | 0% | |
 | OS-4 | C | Not started | 0% | |
-| OS-5 | A | In progress | 10% | |
-| ARCH-1 | A | In progress | 50% | Implementation added; build/runtime test pending |
-| ARCH-2 | B | Not started | 0% | |
+| OS-5 | A | completed | 100% | trace, sysinfo, and ps tested |
+| ARCH-1 | A | completed | 100% | FPU parent/child context test passed |
+| ARCH-2 | A | Code added; validation pending | — | ASID allocation, generation tracking, and scoped invalidation |
 | ARCH-3 | B | Not started | 0% | |
 | ARCH-4 | C | Not started | 0% | |
 | ARCH-5 | C | Not started | 0% | |
@@ -79,3 +79,19 @@ Multicore tests: `make qemu CPUS=4`.
 - xv6 book: https://pdos.csail.mit.edu/6.1810/2023/xv6/book-riscv-rev3.pdf
 - MIT 6.1810 labs: https://pdos.csail.mit.edu/6.1810/
 - RISC-V privileged spec (Sv39, CSRs): https://riscv.org/technical/specifications/
+
+
+## 9. ASID and Live GUI Implementation
+
+ARCH-2 adds per-process ASIDs, a hardware capability probe, per-hart generation tracking, and ASID-scoped TLB invalidation. If the hardware does not expose enough ASID values, the kernel falls back to ASID 0 and full TLB flushes.
+
+A Tkinter dashboard for all four selected modules is available at `tools/xv6_dashboard.py`. It connects to the QEMU UART through the `qemu-gui` Makefile target.
+
+```bash
+sudo apt install python3-tk
+python3 tools/xv6_dashboard.py
+```
+
+Click **Start QEMU** in the dashboard. Use its test buttons to run `mlfqtest`, `fputest`, `asidtest`, `trace 32 ls`, `sysinfo`, and `ps`.
+
+See `ASID_GUI_IMPLEMENTATION.md` for the design, behavior, and validation steps. Build/runtime validation of the new ASID and GUI code is still required in the WSL toolchain environment.

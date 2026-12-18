@@ -84,15 +84,22 @@ uservec:
         # fetch the kernel page table address, from p->trapframe->kernel_satp.
         ld t1, 0(a0)
 
-        # wait for any previous memory operations to complete, so that
-        # they use the user page table.
+        # If the incoming user satp has ASID 0, ASIDs are unavailable
+        # and we must retain xv6's original full-flush behavior.
+        # With a nonzero ASID, user translations remain tagged and can
+        # coexist with the kernel's ASID-0 translations.
+        csrr t2, satp
+        srli t2, t2, 44
+        slli t2, t2, 48
+        srli t2, t2, 48
+        bnez t2, 1f
         sfence.vma zero, zero
-
-        # install the kernel page table.
+1:
+        # Install the kernel page table (which always uses ASID 0).
         csrw satp, t1
-
-        # flush now-stale user entries from the TLB.
+        bnez t2, 2f
         sfence.vma zero, zero
+2:
 
         # call usertrap()
         jalr t0
@@ -106,10 +113,19 @@ userret:
         # we're running this proc on this hart.
         fence.i
 
-        # switch to the user page table.
+        # Switch to the user page table. proc_satp() has already
+        # invalidated this ASID on this hart if its process-slot
+        # generation changed. ASID 0 uses the original full flush.
+        srli t2, a0, 44
+        slli t2, t2, 48
+        srli t2, t2, 48
+        bnez t2, 3f
         sfence.vma zero, zero
+3:
         csrw satp, a0
+        bnez t2, 4f
         sfence.vma zero, zero
+4:
 
         li a0, TRAPFRAME
 

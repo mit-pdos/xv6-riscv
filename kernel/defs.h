@@ -154,6 +154,9 @@ void            trapinit(void);
 void            trapinithart(void);
 extern struct spinlock tickslock;
 void            prepare_return(void);
+int             asid_supported(void);
+uint64          proc_satp(struct proc *);
+void            proc_asid_invalidate(struct proc *);
 
 // uart.c
 void            uartinit(void);

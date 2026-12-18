@@ -13,6 +13,16 @@
  */
 pagetable_t kernel_pagetable;
 
+// Set during kvminithart() by probing the WARL ASID field in satp.
+// xv6 uses ASIDs only when the hardware exposes at least NPROC IDs.
+static int asid_hw_supported;
+
+int
+asid_supported(void)
+{
+  return asid_hw_supported;
+}
+
 extern char etext[]; // kernel.ld sets this to end of kernel code.
 
 extern char trampoline[]; // trampoline.S
@@ -79,8 +89,25 @@ kvminithart()
 
   w_satp(MAKE_SATP(kernel_pagetable));
 
-  // flush stale entries from the TLB.
+  // Flush stale entries from the TLB after enabling the kernel page table.
   sfence_vma();
+
+  // Probe the implemented satp.ASID bits. ASID bits are WARL, so writing
+  // ones and reading back reveals the implemented range without assuming
+  // that every RISC-V implementation supports the full 16-bit field.
+  uint64 kernel_satp = r_satp();
+  w_satp(kernel_satp | SATP_ASID_MASK);
+  uint64 implemented = (r_satp() & SATP_ASID_MASK) >> SATP_ASID_SHIFT;
+  w_satp(kernel_satp);
+  sfence_vma();
+
+  // Process slots use ASIDs 1..NPROC. Fall back to ASID 0 if the
+  // implementation cannot represent every slot safely.
+  asid_hw_supported = (implemented >= NPROC - 1);
+  if (cpuid() == 0) {
+    printk("[ASID] hardware_max=%ld required=%d enabled=%d\n",
+           implemented, NPROC - 1, asid_hw_supported);
+  }
 }
 
 // Return the address of the PTE in page table pagetable
@@ -474,6 +501,13 @@ vmfault(pagetable_t pagetable, uint64 psz, uint64 va, int read)
     kfree((void *)mem);
     return 0;
   }
+
+  // Lazy allocation changes a live process page table. Bump its ASID
+  // generation so every hart invalidates stale translations on next use.
+  struct proc *p = myproc();
+  if (p && p->pagetable == pagetable)
+    proc_asid_invalidate(p);
+
   return mem;
 }
 
