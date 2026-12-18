@@ -43,3 +43,10 @@ entry("sbrk");
 entry("pause");
 entry("uptime");
 entry("sync");
+entry("ps");
+entry("sleep");
+
+# entry("psinfo");
+# entry("psfilter");
+# entry("pscount");
+# entry("psstat");

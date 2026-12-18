@@ -21,3 +21,10 @@
 #define SYS_mkdir  20
 #define SYS_close  21
 #define SYS_sync   22
+#define SYS_ps     23
+#define SYS_sleep  24
+
+#define SYS_psinfo 25
+#define SYS_psfiler 26
+#define SYS_pscount 27
+#define SYS_psstat 28

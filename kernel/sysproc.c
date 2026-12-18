@@ -7,6 +7,13 @@
 #include "proc.h"
 #include "vm.h"
 
+extern uint ticks;
+extern struct spinlock tickslock;
+extern int procinfo(int);
+extern int procfilter(int);
+extern int proccount(void);
+extern void procstat(void);
+
 uint64
 sys_exit(void)
 {
@@ -110,3 +117,47 @@ sys_uptime(void)
   release(&tickslock);
   return xticks;
 }
+
+uint64
+sys_ps(void)
+{
+  procdump();
+  return 0;
+}
+
+uint64
+sys_sleep(void)
+{
+  int n;
+  uint ticks0;
+
+  argint(0, &n);
+  if(n<=0){
+    return 0;
+  }
+
+  acquire(&tickslock);
+  ticks0 = ticks;
+  release(&tickslock);
+
+  while(1){
+    if(killed(myproc())){
+      return -1;
+    }
+
+    acquire(&tickslock);
+    if(ticks - ticks0 >= (uint)n){
+      release(&tickslock);
+      break;
+    }
+    release(&tickslock);
+
+    yield();
+  }
+  return 0;
+}
+
+uint64 sys_psinfo(void)   { return 0; } //Prottoy
+uint64 sys_psfilter(void) { return 0; } // Person 2
+uint64 sys_pscount(void)  { return 0; } // Person 3
+uint64 sys_psstat(void)   { return 0; } // You guys decide
