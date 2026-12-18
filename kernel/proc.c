@@ -701,3 +701,37 @@ procdump(void)
     printk("\n");
   }
 }
+
+int
+procinfo(int pid){
+
+  static char *states[] = {
+    [UNUSED]   = "UNUSED",
+    [USED]     = "USED",
+    [SLEEPING] = "SLEEPING",
+    [RUNNABLE] = "RUNNABLE",
+    [RUNNING]  = "RUNNING",
+    [ZOMBIE]   = "ZOMBIE"
+  };
+
+  if (pid <= 0)
+  return -1;
+
+  struct proc *p;
+  for (p = proc; p < &proc[NPROC]; p++) {
+    acquire(&p->lock);
+    if (p->state != UNUSED && p->pid == pid) {
+      char *state = (p->state >= 0 && p->state < NELEM(states) && states[p->state])
+                    ? states[p->state]
+                    : "???";
+      printk("Process ID\t: %d\n", p->pid);
+      printk("Process Name\t: %s\n", p->name);
+      printk("Process State\t: %s\n", state);
+      printk("Memory Size\t: %lu bytes\n", p->sz);
+      release(&p->lock);
+      return 0;
+    }
+    release(&p->lock);
+  }
+  return -1;
+}

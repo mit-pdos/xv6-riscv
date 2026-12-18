@@ -153,6 +153,7 @@ UPROGS=\
 	$U/_sync\
 	$U/_ps\
 	$U/_sleep\
+	$U/_psinfo\
 
 fs.img: mkfs/mkfs README $(UPROGS)
 	mkfs/mkfs fs.img README $(UPROGS)

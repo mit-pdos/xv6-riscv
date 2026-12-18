@@ -157,7 +157,13 @@ sys_sleep(void)
   return 0;
 }
 
-uint64 sys_psinfo(void)   { return 0; } //Prottoy
+uint64 sys_psinfo(void)   
+{ 
+  int pid;
+  argint(0, &pid);
+  return procinfo(pid); 
+} 
+
 uint64 sys_psfilter(void) { return 0; } // Person 2
 uint64 sys_pscount(void)  { return 0; } // Person 3
 uint64 sys_psstat(void)   { return 0; } // You guys decide
