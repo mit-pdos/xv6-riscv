@@ -98,6 +98,7 @@ void            sleep_prepare(void*);
 void            sleep(void);
 void            userinit(void);
 int             kwait(uint64);
+int             kwaitx(uint64, uint64);
 void            wakeup(void*);
 void            yield(void);
 int             either_copyout(int user_dst, uint64 dst, void *src, uint64 len);
@@ -181,6 +182,28 @@ void            plic_complete(int);
 void            virtio_disk_init(void);
 void            virtio_disk_rw(struct buf *, int);
 void            virtio_disk_intr(void);
+
+// schedx.c
+void            schedx_init(void);
+void            schedx_cpu_online(int);
+void            schedx_proc_init(struct proc *);
+void            schedx_proc_free(struct proc *);
+void            schedx_proc_fork_inherit(struct proc *, int, uint, uint64);
+void            schedx_on_sleep(struct proc *);
+void            schedx_on_wakeup(struct proc *);
+void            schedx_on_exit(struct proc *);
+void            schedx_on_timer_tick(struct proc *);
+int             schedx_should_preempt(struct proc *);
+struct proc*    schedx_pick_next(struct cpu *);
+void            schedx_tick(void);
+int             schedx_check_mem_limit(struct proc *, uint64);
+int             schedx_set_policy(int, int);
+int             schedx_get_stats(uint64);
+int             schedx_set_priority(int, int);
+int             schedx_get_priority(int);
+int             schedx_get_procinfo(uint64, int);
+int             schedx_set_cpu_limit(int, uint);
+int             schedx_set_mem_limit(int, uint64);
 
 // number of elements in fixed-size array
 #define NELEM(x) (sizeof(x) / sizeof((x)[0]))

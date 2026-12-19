@@ -129,6 +129,10 @@ kexec(char *path, char **argv)
       last = s + 1;
   safestrcpy(p->name, last, sizeof(p->name));
 
+  // Enforce per-process memory limit before committing the new image.
+  if (schedx_check_mem_limit(p, sz) < 0)
+    goto bad;
+
   // Commit to the user image.
   oldpagetable = p->pagetable;
   p->pagetable = pagetable;

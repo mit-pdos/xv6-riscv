@@ -13,6 +13,7 @@ OBJS = \
   $K/main.o \
   $K/vm.o \
   $K/proc.o \
+  $K/schedx.o \
   $K/swtch.o \
   $K/trampoline.o \
   $K/trap.o \
@@ -151,6 +152,16 @@ UPROGS=\
 	$U/_forphan\
 	$U/_dorphan\
 	$U/_sync\
+	$U/_priotest\
+	$U/_agingtest\
+	$U/_mlfqtest\
+	$U/_rrtest\
+	$U/_fcfstest\
+	$U/_schedctl\
+	$U/_ps\
+	$U/_schedbench\
+	$U/_cpulimittest\
+	$U/_memlimittest\
 
 fs.img: mkfs/mkfs README $(UPROGS)
 	mkfs/mkfs fs.img README $(UPROGS)

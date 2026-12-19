@@ -5,6 +5,7 @@
 #include "spinlock.h"
 #include "proc.h"
 #include "defs.h"
+#include "schedx.h"
 
 struct cpu cpus[NCPU];
 
@@ -146,6 +147,9 @@ found:
   p->context.ra = (uint64)forkret;
   p->context.sp = p->kstack + PGSIZE;
 
+  // Initialize SchedX scheduling, accounting, and limit metadata.
+  schedx_proc_init(p);
+
   return p;
 }
 
@@ -167,6 +171,7 @@ freeproc(struct proc *p)
   p->chan = 0;
   p->killed = 0;
   p->xstate = 0;
+  schedx_proc_free(p);
   p->state = UNUSED;
 }
 
@@ -240,7 +245,10 @@ growproc(int n)
 
   sz = p->sz;
   if (n > 0) {
-    if (sz + n > TRAPFRAME) {
+    if (sz + (uint64)n < sz || sz + (uint64)n > TRAPFRAME) {
+      return -1;
+    }
+    if (schedx_check_mem_limit(p, sz + (uint64)n) < 0) {
       return -1;
     }
     if ((sz = uvmalloc(p->pagetable, sz, sz + n, PTE_W)) == 0) {
@@ -261,9 +269,26 @@ kfork(void)
   int i, pid;
   struct proc *np;
   struct proc *p = myproc();
+  int parent_prio;
+  uint parent_cpu_limit;
+  uint64 parent_mem_limit;
+
+  // Snapshot inheritable SchedX attributes without nesting two p->locks.
+  acquire(&p->lock);
+  parent_prio = p->base_prio;
+  parent_cpu_limit = p->cpu_limit;
+  parent_mem_limit = p->mem_limit;
+  release(&p->lock);
 
   // Allocate process.
   if ((np = allocproc()) == 0) {
+    return -1;
+  }
+
+  // Enforce inherited memory limit before duplicating parent memory.
+  if (parent_mem_limit > 0 && p->sz > parent_mem_limit) {
+    freeproc(np);
+    release(&np->lock);
     return -1;
   }
 
@@ -288,6 +313,8 @@ kfork(void)
   np->cwd = idup(p->cwd);
 
   safestrcpy(np->name, p->name, sizeof(p->name));
+
+  schedx_proc_fork_inherit(np, parent_prio, parent_cpu_limit, parent_mem_limit);
 
   pid = np->pid;
 
@@ -354,6 +381,7 @@ kexit(int status)
 
   acquire(&p->lock);
 
+  schedx_on_exit(p);
   p->xstate = status;
   p->state = ZOMBIE;
 
@@ -418,6 +446,73 @@ kwait(uint64 addr)
   }
 }
 
+// Wait for a child process to exit, optionally returning both its exit status
+// and its historical SchedX performance metrics before freeproc() clears them.
+int
+kwaitx(uint64 status_addr, uint64 metrics_addr)
+{
+  struct proc *pp;
+  int havekids, pid;
+  struct proc *p = myproc();
+
+  acquire(&wait_lock);
+
+  for (;;) {
+    havekids = 0;
+    for (pp = proc; pp < &proc[NPROC]; pp++) {
+      if (pp->parent == p) {
+        acquire(&pp->lock);
+
+        havekids = 1;
+        if (pp->state == ZOMBIE) {
+          struct proc_metrics m;
+
+          pid = pp->pid;
+          m.ctime = pp->ctime;
+          m.first_run_tick = pp->first_run_tick;
+          m.etime = pp->etime;
+          m.rtime = pp->rtime;
+          m.wtime = pp->wtime;
+          m.stime = pp->stime;
+          m.ctx_switches = pp->ctx_switches;
+          m.limit_killed = pp->limit_killed;
+
+          if (status_addr != 0 &&
+              copyout(p->pagetable, p->sz, status_addr, (char *)&pp->xstate,
+                      sizeof(pp->xstate)) < 0) {
+            release(&pp->lock);
+            release(&wait_lock);
+            return -1;
+          }
+          if (metrics_addr != 0 &&
+              copyout(p->pagetable, p->sz, metrics_addr, (char *)&m,
+                      sizeof(m)) < 0) {
+            release(&pp->lock);
+            release(&wait_lock);
+            return -1;
+          }
+          pp->parent = 0;
+          freeproc(pp);
+          release(&pp->lock);
+          release(&wait_lock);
+          return pid;
+        }
+        release(&pp->lock);
+      }
+    }
+
+    if (!havekids || killed(p)) {
+      release(&wait_lock);
+      return -1;
+    }
+
+    sleep_prepare(p);
+    release(&wait_lock);
+    sleep();
+    acquire(&wait_lock);
+  }
+}
+
 // Per-CPU process scheduler.
 // Each CPU calls scheduler() after setting itself up.
 // Scheduler never returns.  It loops, doing:
@@ -441,28 +536,23 @@ scheduler(void)
     intr_on();
     intr_off();
 
-    int found = 0;
-    for (p = proc; p < &proc[NPROC]; p++) {
-      acquire(&p->lock);
-      if (p->state == RUNNABLE) {
-        // Switch to chosen process.  It is the process's job
-        // to release its lock and then reacquire it
-        // before jumping back to us.
-        p->state = RUNNING;
-        c->proc = p;
-        swtch(&c->context, &p->context);
+    p = schedx_pick_next(c);
+    if (p != 0) {
+      // Switch to chosen process.  It is the process's job
+      // to release its lock and then reacquire it
+      // before jumping back to us.
+      p->state = RUNNING;
+      c->proc = p;
+      swtch(&c->context, &p->context);
 
-        // Don't re-enable interrupts on release.
-        mycpu()->intena = 0;
+      // Don't re-enable interrupts on release.
+      mycpu()->intena = 0;
 
-        // Process is done running for now.
-        // It should have changed its p->state before coming back.
-        c->proc = 0;
-        found = 1;
-      }
+      // Process is done running for now.
+      // It should have changed its p->state before coming back.
+      c->proc = 0;
       release(&p->lock);
-    }
-    if (found == 0) {
+    } else {
       // nothing to run; stop running on this core until an interrupt.
       asm volatile("wfi");
     }
@@ -565,6 +655,7 @@ sleep(void)
 
   acquire(&p->lock);
   if (p->chan != 0) {
+    schedx_on_sleep(p);
     p->state = SLEEPING;
     sched();
   }
@@ -587,6 +678,7 @@ wakeup(void *chan)
       // If this waiting process has gotten so far as to actually
       // go to sleep, also set it back to RUNNING.
       if (p->state == SLEEPING) {
+        schedx_on_wakeup(p);
         p->state = RUNNABLE;
       }
     }
