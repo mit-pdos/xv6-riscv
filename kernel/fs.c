@@ -455,7 +455,7 @@ bmap(struct inode *ip, uint bn)
     return addr;
   }
 
-  bn -= NDINDIRECT;
+  bn -= NINDIRECT;
 
   if(bn < NDINDIRECT){
     uint first = bn / NINDIRECT;
