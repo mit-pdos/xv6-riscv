@@ -81,9 +81,12 @@ usertrap(void)
   if (killed(p))
     kexit(-1);
 
-  // give up the CPU if this is a timer interrupt.
-  if (which_dev == 2)
-    yield();
+  // give up the CPU if this is a timer interrupt and policy requests preemption.
+  if (which_dev == 2) {
+    schedx_on_timer_tick(p);
+    if (schedx_should_preempt(p))
+      yield();
+  }
 
   prepare_return();
 
@@ -153,9 +156,13 @@ kerneltrap()
     panic("kerneltrap");
   }
 
-  // give up the CPU if this is a timer interrupt.
-  if (which_dev == 2 && myproc() != 0)
-    yield();
+  // give up the CPU if this is a timer interrupt and policy requests preemption.
+  if (which_dev == 2 && myproc() != 0) {
+    struct proc *p = myproc();
+    schedx_on_timer_tick(p);
+    if (schedx_should_preempt(p))
+      yield();
+  }
 
   // the yield() may have caused some traps to occur,
   // so restore trap registers for use by kernelvec.S's sepc instruction.
@@ -167,6 +174,9 @@ void
 clockintr()
 {
   if (cpuid() == 0) {
+    // Account the just-elapsed tick (and age genuinely RUNNABLE processes)
+    // before waking processes sleeping on &ticks, with tickslock not held.
+    schedx_tick();
     acquire(&tickslock);
     ticks++;
     wakeup(&ticks);

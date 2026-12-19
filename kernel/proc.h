@@ -24,6 +24,12 @@ struct cpu {
   struct context context; // swtch() here to enter scheduler().
   int noff;               // Depth of push_off() nesting.
   int intena;             // Were interrupts enabled before push_off()?
+
+  // SchedX per-CPU accounting and round-robin fairness cursor.
+  int online;             // Non-zero once this hart has entered scheduler()
+  uint busy_ticks;        // Ticks observed with a running process on this CPU
+  uint idle_ticks;        // Ticks observed idle on this CPU
+  int rr_cursor;          // Last proc[] index inspected by this CPU
 };
 
 extern struct cpu cpus[NCPU];
@@ -101,4 +107,28 @@ struct proc {
   struct file *ofile[NOFILE];  // Open files
   struct inode *cwd;           // Current directory
   char name[16];               // Process name (debugging)
+
+  // SchedX per-process scheduling metadata (protected by p->lock):
+  uint64 seq;           // Monotonic arrival/creation sequence number
+  int slice_ticks;      // Ticks consumed in current dispatch slice
+  int base_prio;        // Static base priority (PRIO_MIN..PRIO_MAX)
+  int eff_prio;         // Dynamic effective priority (for aging)
+  uint wait_since_run;  // Consecutive RUNNABLE ticks since last dispatch
+  int mlfq_level;       // Current MLFQ queue level (0..MLFQ_LEVELS-1)
+  int mlfq_level_ticks; // Cumulative CPU ticks consumed at current mlfq_level
+  uint64 mlfq_seq;      // Monotonic enqueue order within current mlfq_level
+
+  // SchedX historical accounting (protected by p->lock; never reset on policy switch):
+  uint ctime;           // Global tick at process creation
+  int first_run_tick;   // Global tick at first dispatch (-1 until first run)
+  uint etime;           // Global tick at process exit
+  uint rtime;           // Total ticks spent RUNNING
+  uint wtime;           // Total ticks spent RUNNABLE
+  uint stime;           // Total ticks spent SLEEPING
+  uint ctx_switches;    // Number of scheduler dispatches into this process
+
+  // SchedX resource limits (protected by p->lock):
+  uint cpu_limit;       // Max CPU ticks allowed (0 = unlimited)
+  uint64 mem_limit;     // Max user memory size in bytes (0 = unlimited)
+  int limit_killed;     // LIMIT_NONE or LIMIT_CPU
 };

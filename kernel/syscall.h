@@ -19,5 +19,13 @@
 #define SYS_unlink 18
 #define SYS_link   19
 #define SYS_mkdir  20
-#define SYS_close  21
-#define SYS_sync   22
+#define SYS_close         21
+#define SYS_sync          22
+#define SYS_setsched      23
+#define SYS_getschedstats 24
+#define SYS_setpriority   25
+#define SYS_getpriority   26
+#define SYS_waitx         27
+#define SYS_getprocinfo   28
+#define SYS_setcpulimit   29
+#define SYS_setmemlimit   30

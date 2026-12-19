@@ -463,6 +463,10 @@ vmfault(pagetable_t pagetable, uint64 psz, uint64 va, int read)
   if (va >= psz)
     return 0;
   va = PGROUNDDOWN(va);
+  struct proc *p = myproc();
+  if (p != 0 && p->pagetable == pagetable &&
+      schedx_check_mem_limit(p, va + PGSIZE) < 0)
+    return 0;
   if (ismapped(pagetable, va)) {
     return 0;
   }

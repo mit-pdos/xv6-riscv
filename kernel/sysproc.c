@@ -59,6 +59,8 @@ sys_sbrk(void)
       return -1;
     if (addr + n > TRAPFRAME)
       return -1;
+    if (schedx_check_mem_limit(myproc(), addr + (uint64)n) < 0)
+      return -1;
     myproc()->sz += n;
   }
   return addr;
@@ -109,4 +111,87 @@ sys_uptime(void)
   xticks = ticks;
   release(&tickslock);
   return xticks;
+}
+
+uint64
+sys_setsched(void)
+{
+  int policy, param;
+
+  argint(0, &policy);
+  argint(1, &param);
+  return schedx_set_policy(policy, param);
+}
+
+uint64
+sys_getschedstats(void)
+{
+  uint64 addr;
+
+  argaddr(0, &addr);
+  return schedx_get_stats(addr);
+}
+
+uint64
+sys_setpriority(void)
+{
+  int pid, prio;
+
+  argint(0, &pid);
+  argint(1, &prio);
+  return schedx_set_priority(pid, prio);
+}
+
+uint64
+sys_getpriority(void)
+{
+  int pid;
+
+  argint(0, &pid);
+  return schedx_get_priority(pid);
+}
+
+uint64
+sys_waitx(void)
+{
+  uint64 status_addr, metrics_addr;
+
+  argaddr(0, &status_addr);
+  argaddr(1, &metrics_addr);
+  return kwaitx(status_addr, metrics_addr);
+}
+
+uint64
+sys_getprocinfo(void)
+{
+  uint64 addr;
+  int max;
+
+  argaddr(0, &addr);
+  argint(1, &max);
+  return schedx_get_procinfo(addr, max);
+}
+
+uint64
+sys_setcpulimit(void)
+{
+  int pid;
+  int max_ticks;
+
+  argint(0, &pid);
+  argint(1, &max_ticks);
+  if (max_ticks < 0)
+    return -1;
+  return schedx_set_cpu_limit(pid, (uint)max_ticks);
+}
+
+uint64
+sys_setmemlimit(void)
+{
+  int pid;
+  uint64 max_bytes;
+
+  argint(0, &pid);
+  argaddr(1, &max_bytes);
+  return schedx_set_mem_limit(pid, max_bytes);
 }
