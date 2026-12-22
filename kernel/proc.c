@@ -4,6 +4,7 @@
 #include "riscv.h"
 #include "spinlock.h"
 #include "proc.h"
+#include "mlfq.h"
 #include "defs.h"
 
 struct cpu cpus[NCPU];
@@ -17,6 +18,7 @@ struct spinlock pid_lock;
 
 extern void forkret(void);
 static void freeproc(struct proc *p);
+static void setrunnable(struct proc *p);
 
 extern char trampoline[]; // trampoline.S
 
@@ -56,6 +58,9 @@ procinit(void)
     p->state = UNUSED;
     p->kstack = KSTACK((int)(p - proc));
   }
+#ifdef SCHED_MLFQ
+  mlfqinit();
+#endif
 }
 
 // Must be called with interrupts disabled,
@@ -124,6 +129,11 @@ allocproc(void)
 found:
   p->pid = allocpid();
   p->state = USED;
+
+  // Todo proceso nuevo entra en Q0 sin consumo (no hereda del padre).
+  p->qlevel = 0;
+  p->qused = 0;
+  p->qnext = 0;
 
   // Allocate a trapframe page.
   if ((p->trapframe = (struct trapframe *)kalloc()) == 0) {
@@ -225,7 +235,7 @@ userinit(void)
 
   p->cwd = namei("/");
 
-  p->state = RUNNABLE;
+  setrunnable(p);
 
   release(&p->lock);
 }
@@ -298,7 +308,7 @@ kfork(void)
   release(&wait_lock);
 
   acquire(&np->lock);
-  np->state = RUNNABLE;
+  setrunnable(np);
   release(&np->lock);
 
   return pid;
@@ -418,6 +428,17 @@ kwait(uint64 addr)
   }
 }
 
+// Marca p como listo. Se debe tener p->lock.
+// En MLFQ ademas lo incorpora al final de su cola.
+static void
+setrunnable(struct proc *p)
+{
+  p->state = RUNNABLE;
+#ifdef SCHED_MLFQ
+  mlfq_enqueue(p, 0);
+#endif
+}
+
 // Per-CPU process scheduler.
 // Each CPU calls scheduler() after setting itself up.
 // Scheduler never returns.  It loops, doing:
@@ -425,6 +446,36 @@ kwait(uint64 addr)
 //  - swtch to start running that process.
 //  - eventually that process transfers control
 //    via swtch back to the scheduler.
+#ifdef SCHED_MLFQ
+void
+scheduler(void)
+{
+  struct proc *p;
+  struct cpu *c = mycpu();
+
+  c->proc = 0;
+  for (;;) {
+    intr_on();
+    intr_off();
+
+    p = mlfq_dequeue();
+    if (p == 0) {
+      asm volatile("wfi");
+      continue;
+    }
+
+    acquire(&p->lock);
+    if (p->state != RUNNABLE)
+      panic("scheduler: proceso en cola no listo");
+    p->state = RUNNING;
+    c->proc = p;
+    swtch(&c->context, &p->context);
+    mycpu()->intena = 0;
+    c->proc = 0;
+    release(&p->lock);
+  }
+}
+#else
 void
 scheduler(void)
 {
@@ -468,6 +519,7 @@ scheduler(void)
     }
   }
 }
+#endif
 
 // Switch to scheduler.  Must hold only p->lock
 // and have changed proc->state. Saves and restores
@@ -502,10 +554,66 @@ yield(void)
 {
   struct proc *p = myproc();
   acquire(&p->lock);
-  p->state = RUNNABLE;
+  setrunnable(p);
   sched();
   release(&p->lock);
 }
+
+#ifdef SCHED_MLFQ
+// Contabiliza el tick y decide si el proceso en ejecucion deja la CPU.
+void
+schedtick(void)
+{
+  struct proc *p = myproc();
+
+  // ticks se lee antes de tomar p->lock: clockintr() adquiere
+  // tickslock y despues p->lock (en wakeup).
+  acquire(&tickslock);
+  uint now = ticks;
+  release(&tickslock);
+
+  int boost = cpuid() == 0 && now % BOOST_TICKS == 0;
+  if (boost)
+    mlfq_boost(); // primero los listos
+
+  if (p == 0)
+    return;
+
+  acquire(&p->lock);
+  if (p->state == RUNNING) {
+    p->qused++;
+    if (boost) {
+      // Tiene preferencia sobre el vencimiento del quantum:
+      // no hay descenso en este tick.
+      p->qlevel = 0;
+      p->qused = 0;
+      setrunnable(p);
+      sched();
+    } else if (p->qused >= mlfq_quantum(p->qlevel)) {
+      // Quantum agotado: baja de nivel (en Q2 solo rota).
+      if (p->qlevel < NQUEUE - 1)
+        p->qlevel++;
+      p->qused = 0;
+      setrunnable(p);
+      sched();
+    } else if (mlfq_higher_ready(p->qlevel)) {
+      // Desalojo: conserva nivel y consumo y queda al frente.
+      p->state = RUNNABLE;
+      mlfq_enqueue(p, 1);
+      sched();
+    }
+  }
+  release(&p->lock);
+}
+#else
+// Round Robin original: cada tick cede la CPU.
+void
+schedtick(void)
+{
+  if (myproc() != 0)
+    yield();
+}
+#endif
 
 // A fork child's very first scheduling by scheduler()
 // will swtch to forkret.
@@ -587,7 +695,7 @@ wakeup(void *chan)
       // If this waiting process has gotten so far as to actually
       // go to sleep, also set it back to RUNNING.
       if (p->state == SLEEPING) {
-        p->state = RUNNABLE;
+        setrunnable(p);
       }
     }
     release(&p->lock);
@@ -611,7 +719,7 @@ kkill(int pid)
       p->killed = 1;
       if (p->state == SLEEPING) {
         // Wake process from sleep().
-        p->state = RUNNABLE;
+        setrunnable(p);
       }
       release(&p->lock);
       return 0;

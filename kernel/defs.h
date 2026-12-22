@@ -97,12 +97,21 @@ void            sched(void);
 void            sleep_prepare(void*);
 void            sleep(void);
 void            userinit(void);
+void            schedtick(void);
 int             kwait(uint64);
 void            wakeup(void*);
 void            yield(void);
 int             either_copyout(int user_dst, uint64 dst, void *src, uint64 len);
 int             either_copyin(void *dst, int user_src, uint64 src, uint64 len);
 void            procdump(void);
+
+// mlfq.c
+void mlfqinit(void);
+int mlfq_quantum(int);
+void mlfq_enqueue(struct proc *, int);
+struct proc *mlfq_dequeue(void);
+int mlfq_higher_ready(int);
+void mlfq_boost(void);
 
 // swtch.S
 void            swtch(struct context*, struct context*);
