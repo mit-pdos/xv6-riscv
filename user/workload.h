@@ -14,7 +14,7 @@ struct job jobs[] = {
 };
 
 // Results of the ORIGINAL xv6 scheduler on these jobs (score = 100).
-#define BASE_TURN 8979
-#define BASE_RESP 164
-#define BASE_INTER 11355
-#define BASE_WORST 801
+#define BASE_TURN 9540
+#define BASE_RESP 187
+#define BASE_INTER 11689
+#define BASE_WORST 868

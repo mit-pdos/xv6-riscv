@@ -16,8 +16,12 @@ struct result {
 void
 chunk(void)
 {
-  for (volatile int i = 0; i < 100000; i++)
-    ;
+  // written in assembly so that every compiler produces the same loop:
+  // exactly 2 instructions x 312500 times.
+  long n = 312500;
+  asm volatile("1: addi %0, %0, -1\n"
+               "   bnez %0, 1b"
+               : "+r"(n));
 }
 
 int
