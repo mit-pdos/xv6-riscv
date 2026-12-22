@@ -136,6 +136,7 @@ sys_procstat(void)
   st.priority = p->priority;
   st.rtime = p->rtime;
   st.nsched = p->nsched;
+  st.now = r_time() / 10000; // the timer counts 10,000 per millisecond
   if (copyout(p->pagetable, p->sz, addr, (char *)&st, sizeof(st)) < 0)
     return -1;
   return 0;
