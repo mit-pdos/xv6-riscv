@@ -2,6 +2,7 @@
 #include "param.h"
 #include "memlayout.h"
 #include "riscv.h"
+#include "mlfq.h"
 #include "defs.h"
 
 volatile static int started = 0;
@@ -15,6 +16,13 @@ main()
     printkinit();
     printk("\n");
     printk("xv6 kernel is booting\n");
+#ifdef SCHED_MLFQ
+    printk("planificador: MLFQ (quantum Q0=%d Q1=%d Q2=%d ticks, "
+           "boost cada %d ticks)\n",
+           Q0_TICKS, Q1_TICKS, Q2_TICKS, BOOST_TICKS);
+#else
+    printk("planificador: RR\n");
+#endif
     printk("\n");
     kinit();            // physical page allocator
     kvminit();          // create kernel page table

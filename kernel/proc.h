@@ -89,6 +89,11 @@ struct proc {
   int xstate;           // Exit status to be returned to parent's wait
   int pid;              // Process ID
 
+  // MLFQ: p->lock, or mlfq.lock while queued (see mlfq.c).
+  int qlevel;         // Cola actual: 0 (alta) a 2 (baja)
+  int qused;          // Ticks de CPU consumidos en este nivel
+  struct proc *qnext; // Siguiente proceso listo en la misma cola
+
   // wait_lock must be held when using this:
   struct proc *parent; // Parent process
 
