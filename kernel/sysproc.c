@@ -5,6 +5,7 @@
 #include "memlayout.h"
 #include "spinlock.h"
 #include "proc.h"
+#include "pstat.h"
 #include "vm.h"
 
 uint64
@@ -109,4 +110,33 @@ sys_uptime(void)
   xticks = ticks;
   release(&tickslock);
   return xticks;
+}
+
+uint64
+sys_setpriority(void)
+{
+  int n;
+
+  argint(0, &n);
+  if (n < 0 || n > 10)
+    return -1;
+  myproc()->priority = n;
+  return 0;
+}
+
+uint64
+sys_procstat(void)
+{
+  uint64 addr;
+  struct pstat st;
+  struct proc *p = myproc();
+
+  argaddr(0, &addr);
+  st.pid = p->pid;
+  st.priority = p->priority;
+  st.rtime = p->rtime;
+  st.nsched = p->nsched;
+  if (copyout(p->pagetable, p->sz, addr, (char *)&st, sizeof(st)) < 0)
+    return -1;
+  return 0;
 }
