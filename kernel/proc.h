@@ -101,4 +101,9 @@ struct proc {
   struct file *ofile[NOFILE];  // Open files
   struct inode *cwd;           // Current directory
   char name[16];               // Process name (debugging)
+
+  // for performance measurement and scheduling
+  int priority; // 0 = highest, 10 = lowest
+  int rtime;    // timer ticks spent running
+  int nsched;   // times picked by the scheduler
 };
