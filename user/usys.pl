@@ -43,3 +43,8 @@ entry("sbrk");
 entry("pause");
 entry("uptime");
 entry("sync");
+entry("ps_listinfo");
+entry("ppage_info");
+entry("pgclear");
+entry("pgaccess");
+

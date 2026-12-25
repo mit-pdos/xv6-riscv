@@ -10,3 +10,6 @@ _*
 /user/usys.S
 .gdbinit
 TAGS
+.vscode
+.cache
+compile_commands.json

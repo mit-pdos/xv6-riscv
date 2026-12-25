@@ -489,3 +489,68 @@ ismapped(pagetable_t pagetable, uint64 va)
   }
   return 0;
 }
+
+int
+vmcheckflags(pagetable_t pagetable, uint64 sz, uint64 addr, uint64 len,
+             uint64 flags)
+{
+  if (flags == 0 || (flags & ~(PTE_A | PTE_D)) != 0)
+    return -1;
+  if (len == 0)
+    return 0;
+
+  if (addr >= MAXVA || len > MAXVA - addr)
+    return -1;
+  if (addr >= sz || len > sz - addr)
+    return -1;
+
+  uint64 start = PGROUNDDOWN(addr);
+  uint64 last = PGROUNDDOWN(addr + len - 1);
+  int found = 0;
+
+  for (uint64 va = start; va <= last; va += PGSIZE) {
+    pte_t *pte = walk(pagetable, va, 0);
+    if (pte == 0 || (*pte & PTE_V) == 0 || (*pte & PTE_U) == 0)
+      return -1;
+    if (*pte & flags)
+      found = 1;
+  }
+  return found;
+}
+
+int
+vmclearflags(pagetable_t pagetable, uint64 addr, uint64 len, uint64 flags)
+{
+  // проверка битовой маски: разрешены только PTE_A, PTE_D или их комбинация
+  if (flags == 0 || (flags & ~(PTE_A | PTE_D)) != 0) {
+    return -1;
+  }
+
+  if (len == 0) {
+    return 0;
+  }
+
+  // walk вызывает panic, если передать va >= MAXVA
+  if (addr >= MAXVA || addr + len < addr || addr + len > MAXVA) {
+    return -1;
+  }
+
+  // округление до ближайшего адреса кратного 4096
+  uint64 start = PGROUNDDOWN(addr);
+  uint64 last = PGROUNDDOWN(addr + len - 1);
+
+  for (uint64 va = start; va <= last; va += PGSIZE) {
+    pte_t *pte = walk(pagetable, va, 0);
+    if (pte == 0 || (*pte & PTE_V) == 0 || (*pte & PTE_U) == 0)
+      return -1;
+  }
+
+  for (uint64 va = start; va <= last; va += PGSIZE) {
+    pte_t *pte = walk(pagetable, va, 0);
+    *pte &= ~flags;
+  }
+
+  sfence_vma();
+
+  return 0;
+}

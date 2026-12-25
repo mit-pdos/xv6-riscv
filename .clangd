@@ -1,0 +1,8 @@
+CompileFlags:
+  Add: [
+    "-I."
+  ]
+  Remove: [
+    "-mno-relax",
+    "-fno-tree-loop-distribute-patterns"
+  ]

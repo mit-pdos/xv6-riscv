@@ -18,6 +18,8 @@ OBJS = \
   $K/trap.o \
   $K/syscall.o \
   $K/sysproc.o \
+  $K/page.o \
+  $K/syspage.o\
   $K/bio.o \
   $K/fs.o \
   $K/log.o \
@@ -151,6 +153,9 @@ UPROGS=\
 	$U/_forphan\
 	$U/_dorphan\
 	$U/_sync\
+	$U/_ps\
+	$U/_ppage\
+	$U/_pgtest\
 
 fs.img: mkfs/mkfs README $(UPROGS)
 	mkfs/mkfs fs.img README $(UPROGS)
