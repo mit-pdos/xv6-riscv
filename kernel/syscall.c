@@ -106,6 +106,7 @@ extern uint64 sys_sync(void);
 extern uint64 sys_ps_listinfo(void);
 extern uint64 sys_ppage_info(void);
 extern uint64 sys_pgclear(void);
+extern uint64 sys_pgaccess(void);
 
 // An array mapping syscall numbers from syscall.h
 // to the function that handles the system call.
@@ -136,6 +137,7 @@ static uint64 (*syscalls[])(void) = {
   [SYS_ps_listinfo] = sys_ps_listinfo,
   [SYS_ppage_info] = sys_ppage_info,
   [SYS_pgclear] = sys_pgclear,
+  [SYS_pgaccess] = sys_pgaccess,
   // clang-format on
 };
 

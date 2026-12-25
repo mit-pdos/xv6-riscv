@@ -28,6 +28,7 @@ int uptime(void);
 int sync(void);
 int ps_listinfo(struct procinfo *, int);
 int pgclear(void *addr, int len, int flags);
+int pgaccess(void *addr, int len, int flags);
 int ppage_info(void);
 
 // ulib.c
