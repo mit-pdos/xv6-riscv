@@ -6,9 +6,11 @@
 #define NDEV        10                // maximum major device number
 #define ROOTDEV     1                 // device number of file system root disk
 #define MAXARG      32                // max exec arguments
-#define MAXOPBLOCKS 10                // max # of blocks any FS op writes
+#define MAXOPBLOCKS 30                // max # of blocks any FS op writes
 #define LOGBLOCKS   (MAXOPBLOCKS * 3) // max data blocks in on-disk log
 #define NBUF        (MAXOPBLOCKS * 3) // size of disk block cache
-#define FSSIZE      2000              // size of file system in blocks
+#define FSSIZE      70000             // size of file system in blocks
 #define MAXPATH     128               // maximum file path name
 #define USERSTACK   1                 // user stack pages
+
+// 11 + 256 + 65536 = 65803, 11 + 256 + 65536 = 65803
