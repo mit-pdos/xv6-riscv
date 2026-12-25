@@ -45,3 +45,5 @@ entry("uptime");
 entry("sync");
 entry("ps_listinfo");
 entry("ppage_info");
+entry("pgclear");
+

@@ -23,3 +23,4 @@
 #define SYS_sync        22
 #define SYS_ps_listinfo 23
 #define SYS_ppage_info  24
+#define SYS_pgclear     25

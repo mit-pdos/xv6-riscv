@@ -154,6 +154,7 @@ UPROGS=\
 	$U/_sync\
 	$U/_ps\
 	$U/_ppage\
+	$U/_pgtest\
 
 fs.img: mkfs/mkfs README $(UPROGS)
 	mkfs/mkfs fs.img README $(UPROGS)

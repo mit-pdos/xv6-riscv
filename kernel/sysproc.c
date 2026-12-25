@@ -122,3 +122,20 @@ sys_ps_listinfo(void)
 
   return ps_listinfo(plist, lim);
 }
+
+uint64
+sys_pgclear(void)
+{
+  uint64 addr;
+  int len;
+  int flags;
+
+  argaddr(0, &addr);
+  argint(1, &len);
+  argint(2, &flags);
+
+  if (len < 0)
+    return -1;
+
+  return vmclearflags(myproc()->pagetable, addr, (uint64)len, (uint64)flags);
+}

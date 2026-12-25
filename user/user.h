@@ -27,6 +27,8 @@ int pause(int);
 int uptime(void);
 int sync(void);
 int ps_listinfo(struct procinfo *, int);
+int pgclear(void *addr, int len, int flags);
+int ppage_info(void);
 
 // ulib.c
 int stat(const char *, struct stat *);
@@ -51,5 +53,3 @@ void printf(const char *, ...) __attribute__((format(printf, 1, 2)));
 void *malloc(uint);
 void free(void *);
 
-// page.c
-int ppage_info(void);
