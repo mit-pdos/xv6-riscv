@@ -32,7 +32,7 @@ readsb(int dev, struct superblock *sb)
 {
   struct buf *bp;
 
-  bp = bread(dev, 1);
+  bp = bread(dev, 1); // устройство, номер блока
   memmove(sb, bp->data, sizeof(*sb));
   brelse(bp);
 }
@@ -412,28 +412,31 @@ ireclaim(int dev)
 // The content (data) associated with each inode is stored
 // in blocks on the disk. The first NDIRECT block numbers
 // are listed in ip->addrs[].  The next NINDIRECT blocks are
-// listed in block ip->addrs[NDIRECT].
+// listed in block ip->addrs[NDIRECT], and the NDINDIRECT blocks
+// are listed in block ip->addrs[NDIRECT+1]
 
 // Return the disk block address of the nth block in inode ip.
 // If there is no such block, bmap allocates one.
 // returns 0 if out of disk space.
+// logical block -> physical block
+// a -- draft
 static uint
 bmap(struct inode *ip, uint bn)
 {
   uint addr, *a;
   struct buf *bp;
-
+  // direct blocks
   if (bn < NDIRECT) {
     if ((addr = ip->addrs[bn]) == 0) {
       addr = balloc(ip->dev);
-      if (addr == 0)
+      if (addr == 0) // диск заполнен
         return 0;
       ip->addrs[bn] = addr;
     }
     return addr;
   }
   bn -= NDIRECT;
-
+  // косвенная адресация
   if (bn < NINDIRECT) {
     // Load indirect block, allocating if necessary.
     if ((addr = ip->addrs[NDIRECT]) == 0) {
@@ -442,12 +445,51 @@ bmap(struct inode *ip, uint bn)
         return 0;
       ip->addrs[NDIRECT] = addr;
     }
-    bp = bread(ip->dev, addr);
+    bp = bread(ip->dev, addr); // захватываем буфер
     a = (uint *)bp->data;
     if ((addr = a[bn]) == 0) {
       addr = balloc(ip->dev);
       if (addr) {
-        a[bn] = addr;
+        a[bn] = addr; // меняем записку
+        log_write(bp);
+      }
+    }
+    brelse(bp);
+    return addr;
+  }
+
+  // двойная косвенная адресация
+  if (bn < NDINDIRECT) {
+    uint l1 = bn / NINDIRECT;
+    uint l2 = bn % NINDIRECT;
+
+    if ((addr = ip->addrs[NDIRECT + 1]) == 0) {
+      addr = balloc(ip->dev);
+      if (addr == 0)
+        return 0;
+      ip->addrs[NDIRECT + 1] = addr;
+    }
+    // первый уровень
+    bp = bread(ip->dev, addr);
+    a = (uint *)bp->data;
+    if ((addr = a[l1]) == 0) {
+      addr = balloc(ip->dev);
+      if (addr) {
+        a[l1] = addr;
+        log_write(bp);
+      }
+    }
+    brelse(bp);
+    if (addr == 0)
+      return 0;
+
+    // второй уровень
+    bp = bread(ip->dev, addr);
+    a = (uint *)bp->data;
+    if ((addr = a[l2]) == 0) {
+      addr = balloc(ip->dev);
+      if (addr) {
+        a[l2] = addr;
         log_write(bp);
       }
     }
@@ -460,13 +502,16 @@ bmap(struct inode *ip, uint bn)
 
 // Truncate inode (discard contents).
 // Caller must hold ip->lock.
+// освобождает все блоки файла (данные и индексные),
+// обнуляет addrs[], ставит ip->size = 0
 void
 itrunc(struct inode *ip)
 {
   int i, j;
-  struct buf *bp;
-  uint *a;
+  struct buf *bp, *bp2; // добавили переменные для двойной косвенной адресации
+  uint *a, *a2;
 
+  // delete direct
   for (i = 0; i < NDIRECT; i++) {
     if (ip->addrs[i]) {
       bfree(ip->dev, ip->addrs[i]);
@@ -484,6 +529,27 @@ itrunc(struct inode *ip)
     brelse(bp);
     bfree(ip->dev, ip->addrs[NDIRECT]);
     ip->addrs[NDIRECT] = 0;
+  }
+
+  // indidirect
+  if (ip->addrs[NDIRECT + 1]) {
+    bp = bread(ip->dev, ip->addrs[NDIRECT + 1]);
+    a = (uint *)bp->data;
+    for (i = 0; i < NINDIRECT; i++) {
+      if (a[i]) {
+        bp2 = bread(ip->dev, a[i]);
+        a2 = (uint *)bp2->data;
+        for (j = 0; j < NINDIRECT; j++) {
+          if (a2[j])
+            bfree(ip->dev, a2[j]);
+        }
+        brelse(bp2);
+        bfree(ip->dev, a[i]);
+      }
+    }
+    brelse(bp);
+    bfree(ip->dev, ip->addrs[NDIRECT + 1]);
+    ip->addrs[NDIRECT + 1] = 0;
   }
 
   ip->size = 0;
