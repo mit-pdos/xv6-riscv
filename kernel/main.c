@@ -23,6 +23,7 @@ main()
 #else
     printk("planificador: RR\n");
 #endif
+    printk("trazas: TRACE=%d\n", TRACE);
     printk("\n");
     kinit();            // physical page allocator
     kvminit();          // create kernel page table

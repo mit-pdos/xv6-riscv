@@ -15,6 +15,7 @@
 #include "spinlock.h"
 #include "proc.h"
 #include "mlfq.h"
+#include "trace.h"
 #include "defs.h"
 
 struct queue {
@@ -120,6 +121,7 @@ mlfq_boost(void)
     q->head = q->tail = 0;
   }
   for (struct proc *p = q0->head; p; p = p->qnext) {
+    trace_event(EV_BOOST, p->pid, p->qlevel, 0, p->qused, R_BOOST);
     p->qlevel = 0;
     p->qused = 0;
   }

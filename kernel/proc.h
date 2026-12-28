@@ -94,6 +94,10 @@ struct proc {
   int qused;          // Ticks de CPU consumidos en este nivel
   struct proc *qnext; // Siguiente proceso listo en la misma cola
 
+  // Medicion (p->lock; solo el propio proceso las lee al salir).
+  uint tcreate;  // Tick en que quedo creado (tambien con TRACE=0)
+  uint cputicks; // Ticks de reloj cargados mientras ejecutaba
+
   // wait_lock must be held when using this:
   struct proc *parent; // Parent process
 

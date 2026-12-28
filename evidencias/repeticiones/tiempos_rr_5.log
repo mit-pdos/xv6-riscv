@@ -1,0 +1,16 @@
+qemu-system-riscv64 -machine virt -bios none -kernel kernel/kernel -m 128M -smp 1 -nographic -global virtio-mmio.force-legacy=false -drive file=fs.img,if=none,format=raw,id=x0 -device virtio-blk-device,drive=x0,bus=virtio-mmio-bus.0
+
+xv6 kernel is booting
+planificador: RR
+trazas: TRACE=0
+
+init: starting sh
+$ mlfqtest 1000
+trabajo=1 pid=4 unidades=1000
+trabajo=2 pid=5 unidades=2000
+trabajo=3 pid=6 unidades=4000
+RESUMEN policy=RR pid=4 name=mlfqtest t_creacion=11 t_terminacion=119 tiempo_sistema=108 ticks_cpu=36
+RESUMEN policy=RR pid=5 name=mlfqtest t_creacion=11 t_terminacion=183 tiempo_sistema=172 ticks_cpu=68
+RESUMEN policy=RR pid=6 name=mlfqtest t_creacion=11 t_terminacion=248 tiempo_sistema=237 ticks_cpu=133
+RESUMEN policy=RR pid=3 name=mlfqtest t_creacion=11 t_terminacion=248 tiempo_sistema=237 ticks_cpu=0
+$ 

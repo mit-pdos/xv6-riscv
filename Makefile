@@ -28,7 +28,8 @@ OBJS = \
   $K/sysfile.o \
   $K/kernelvec.o \
   $K/plic.o \
-  $K/virtio_disk.o
+  $K/virtio_disk.o \
+  $K/trace.o
 
 # Planificador elegido en compilacion: RR (por defecto) o MLFQ.
 ifndef SCHEDULER
@@ -38,6 +39,16 @@ ifeq ($(SCHEDULER),MLFQ)
 OBJS += $K/mlfq.o
 else ifneq ($(SCHEDULER),RR)
 $(error SCHEDULER='$(SCHEDULER)' no es valido; use SCHEDULER=RR o SCHEDULER=MLFQ)
+endif
+
+# Trazas detalladas de planificacion: TRACE=0 (por defecto) o TRACE=1.
+ifndef TRACE
+TRACE := 0
+endif
+ifneq ($(TRACE),0)
+ifneq ($(TRACE),1)
+$(error TRACE='$(TRACE)' no es valido; use TRACE=0 o TRACE=1)
+endif
 endif
 
 # riscv64-unknown-elf- or riscv64-linux-gnu-
@@ -89,6 +100,7 @@ CFLAGS += -fno-builtin-free
 CFLAGS += -fno-builtin-memcpy -Wno-main
 CFLAGS += -fno-builtin-printf -fno-builtin-fprintf -fno-builtin-vprintf
 CFLAGS += -I.
+CFLAGS += -DTRACE=$(TRACE)
 ifeq ($(SCHEDULER),MLFQ)
 CFLAGS += -DSCHED_MLFQ
 endif
@@ -164,6 +176,7 @@ UPROGS=\
 	$U/_forphan\
 	$U/_dorphan\
 	$U/_sync\
+	$U/_mlfqtest\
 
 fs.img: mkfs/mkfs README $(UPROGS)
 	mkfs/mkfs fs.img README $(UPROGS)
