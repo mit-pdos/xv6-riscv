@@ -4,8 +4,8 @@
 
 | Nombre | Responsabilidades |
 |---|---|
-| [COMPLETAR] | [COMPLETAR] |
-| [COMPLETAR] | [COMPLETAR] |
+| Wilson Pinto Cordoba 2521251 | Parte 1: preparación del entorno de compilación cruzada en Linux Mint, configuración de QEMU con una sola CPU virtual, verificación del comportamiento Round-Robin original y propuesta técnica de cambios en `proc.h`, `proc.c` y `trap.c`. Redacción y consolidación del informe y de `reporte.md`. |
+| Luvian Estiven Parra Rendón 2518972 | Parte 2: implementación de MLFQ en XV6 (colas, `schedtick`, boost), trazas de planificación, programa de prueba `mlfqtest`, scripts de verificación y comparación contra RR. En la Parte 1: contraste de las reglas con el ciclo de estados de los procesos y diseño de los nueve escenarios de verificación. |
 
 ## 2. Entorno y versiones
 
@@ -271,9 +271,14 @@ CPU, por lo que todos terminan descendiendo a Q2.
 - OSTEP, MLFQ: https://research.cs.wisc.edu/wind/OSTEP/cpu-sched-mlfq.pdf
 - `user/mlfqtest.c`: código de referencia del enunciado.
 - Claude (Anthropic): instrumentación de trazas y medición, `mlfqtest` en el
-  `Makefile`, scripts, calibración, ejecuciones, logs y borrador de este reporte.
-  [COMPLETAR: otras herramientas usadas, incluida la Parte 1.]
+  `Makefile`, calibración.
+  - Parte 1 (exploración y reporte teórico):
+  - Linux Mint 22.3, `riscv64-linux-gnu-gcc` 13.3.0, GNU ld 2.42, QEMU 8.2.2, GNU Make 4.3 y Git 2.43.0.
+  - Gemini: diálogo socrático sobre MLFQ (prompt 1) y retroalimentación sobre la descripción del algoritmo.
+  - Claude (Anthropic): borrador base del informe de la Parte 1 (análisis de ambigüedades, propuesta de cambios en XV6, escenarios de prueba), conversión del informe a Markdown y revisión del trabajo de la Parte 2. El contenido fue revisado y editado por los integrantes.
+- GitHub: fork y entrega del repositorio.
 
 ## 10. Video de sustentación
 
-[COMPLETAR: enlace al video]
+https://drive.google.com/drive/folders/1r3IReldZ2MPu6VCl6gYqCdzNIHnM980-?usp=drive_link
+
