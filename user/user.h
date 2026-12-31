@@ -1,4 +1,5 @@
 #define SBRK_ERROR ((char *)-1)
+#define TRADUIRE_ERROR ((uint64)-1)
 
 struct stat;
 
@@ -26,7 +27,7 @@ int pause(int);
 int uptime(void);
 int sync(void);
 int getcount(int);
-int traduire(int*);
+uint64 traduire(const void *);
 
 // ulib.c
 int stat(const char *, struct stat *);
