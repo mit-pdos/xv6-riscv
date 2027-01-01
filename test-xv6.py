@@ -74,15 +74,18 @@ class QEMU(object):
         self.proc.terminate()
 
     def read(self):
+        eof = False
         while True:
             try:
                 buf = os.read(self.proc.stdout.fileno(), 4096)
             except BlockingIOError:
                 break
             if len(buf) == 0:  # qemu exited
+                eof = True
                 break
             self.outbytes.extend(buf)
         self.output = self.outbytes.decode("utf-8", "replace")
+        return eof
 
     def lines(self):
         return self.output.splitlines()
@@ -122,11 +125,13 @@ class QEMU(object):
             timeleft = deadline - time.time()
             if timeleft < 0:
                 self.error(*regexps)
-            self.read()
+            eof = self.read()
             if progress:
                 self.progress(progress)
             if self.match(*regexps, exit=False):
                 return
+            if eof:
+                self.error(*regexps)
 
 def crash_log():
     q = QEMU(True)
